@@ -3,11 +3,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { readFileSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
-import { validate, amountError } from './public/model.js'
+import { planStore } from './plan-store.js'
+import { validate, amountError, dateKey } from './public/model.js'
 
 const root = new URL('./public/', import.meta.url)
 const types = {
   '/': 'text/html', '/style.css': 'text/css', '/mark.svg': 'image/svg+xml',
+  '/schedules.js': 'text/javascript', '/payments.js': 'text/javascript', '/payments.css': 'text/css',
   '/app.js': 'text/javascript', '/landscape.js': 'text/javascript',
   '/model.js': 'text/javascript', '/icons.js': 'text/javascript', '/demo.js': 'text/javascript'
 }
@@ -32,6 +34,7 @@ export function createApp(filename) {
   const add = db.prepare('INSERT INTO expenses (date,title,cents,category,method) VALUES (?,?,?,?,?)')
   const edit = db.prepare('UPDATE expenses SET date=?,title=?,cents=?,category=?,method=? WHERE id=?')
   const remove = db.prepare('DELETE FROM expenses WHERE id=?')
+  const schedules = planStore(db,list,add)
   const server = createServer(async (req, res) => {
     const host = '127.0.0.1:' + server.address().port
     res.setHeader('Cache-Control', 'no-store')
@@ -55,15 +58,19 @@ export function createApp(filename) {
       }
       if (path === '/api/expenses' && method === 'GET') return send(200, list.all())
       if (path === '/api/budgets' && method === 'GET') return send(200, budgets.all())
+      if (path === '/api/plans' && method === 'GET') return send(200,schedules.snapshot())
+      const route = path.match(/^\/api\/plans(?:\/([1-9]\d{0,14})(\/pay)?)?$/)
+      const planRequest = route && (route[1] && !route[2] ? ['PUT','DELETE'].includes(method) : method === 'POST')
       const period = path.match(/^\/api\/budgets\/((?:19|20)\d\d-(?:0[1-9]|1[0-2]))$/)?.[1]
       const match = path.match(/^\/api\/expenses\/(\d+)$/)
-      if (!((match || period) && ['PUT', 'DELETE'].includes(method)) && !(path === '/api/expenses' && method === 'POST'))
+      if (!planRequest && !((match || period) && ['PUT', 'DELETE'].includes(method)) && !(path === '/api/expenses' && method === 'POST'))
         return send(404, 'Ruta desconocida.')
       if (headers.origin !== 'http://' + host || headers['content-type'] !== 'application/json')
         return send(403, 'Solicitud no permitida.')
       const id = match ? Number(match[1]) : null
       let result
       if (method === 'DELETE') {
+        if (planRequest) return send(...schedules.transact(method,route))
         if (period) {
           removeBudget.run(period)
           return send(200, budgets.all())
@@ -78,6 +85,7 @@ export function createApp(filename) {
         }
         let row
         try { row = JSON.parse(body) } catch { return send(400, 'JSON inválido.') }
+        if (planRequest) return send(...schedules.transact(method,route,row))
         if (period) {
           const error = amountError(row?.cents)
           if (error) return send(400, error)
@@ -86,6 +94,11 @@ export function createApp(filename) {
         }
         const error = validate(row)
         if (error) return send(400, error)
+        if (match && schedules.linked(id)) {
+          if (row.date > dateKey()) return send(400,'La fecha de pago no puede ser futura.')
+          const fixed = schedules.fixedAmount(id)
+          if (fixed && row.cents !== fixed) return send(400,'El importe de una cuota es fijo.')
+        }
         const values = [row.date, row.title.trim(), row.cents, row.category, row.method]
         result = match ? edit.run(...values, id) : add.run(...values)
       }

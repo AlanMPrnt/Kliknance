@@ -33,6 +33,16 @@ Try the [interactive example](http://127.0.0.1:4317/?demo) while the server is r
 
 When upgrading from 0.1, restart the server and reload the page. Startup adds a budgets table to the existing database without rewriting expense records.
 
+## Bills, subscriptions and installments
+
+Open **Pagos** or [try the payment demo](http://127.0.0.1:4317/?demo#pagos). When upgrading, restart the server and reload the page. Startup adds the plan and payment tables while keeping your existing expenses and budgets.
+
+- Choose **Programar pago** to schedule a monthly or annual expense or subscription. For a purchase in 2–120 monthly installments, enter the full price including interest. The preview shows how extra cents are distributed across the first installments and when the last one falls due.
+- The first due date sets the day of the month. If that day is missing, the payment falls on the last day of the month and returns to its original day when possible.
+- **Vencimientos** separates pending and paid items by due month. The six-month forecast only includes unpaid items. Select a month to view it, or open a marked day in **Calendario**.
+- Choose **Registrar** to record a payment manually. Spending and budgets count it on the actual payment date. Scheduling alone never changes spending. Kliknance never moves money.
+- **Mis planes** lets you edit or remove a schedule. After a payment, its schedule and any installment total are locked. Deleting the linked expense reopens its due date. Removing the plan clears pending items and keeps all recorded expenses.
+
 ## Compare spending
 
 Open **Comparar** or [try the demo with four months of expenses](http://127.0.0.1:4317/?demo#comparar). The month in the landscape is the primary month. Choose the preceding month or any earlier month with records from the dropdown.
@@ -57,4 +67,4 @@ node --test
 
 The server uses Node's built-in HTTP and SQLite modules. The browser loads native JavaScript modules and renders the landscape on canvas. Amounts are stored as integer cents and dates as local calendar dates. The integration tests use isolated temporary databases.
 
-Version 0.3 tracks expenses and optional spending limits in ARS only. There is no income ledger, bank connection, account sync or analytics service.
+Version 0.4 tracks expenses, scheduled payments and optional spending limits in ARS only. There is no income ledger, bank connection, account sync or analytics service.

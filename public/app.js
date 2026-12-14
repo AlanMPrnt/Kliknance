@@ -1,3 +1,4 @@
+import { paymentTools } from './payments.js'
 import { categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
 import { paint } from './landscape.js'
 import { icon } from './icons.js'
@@ -21,7 +22,7 @@ const normalize = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowe
 const fmt = new Intl.NumberFormat('es-AR',{minimumFractionDigits:2, maximumFractionDigits:2})
 const money = cents => hidden ? '•••••' : '$ ' + fmt.format(cents/100)
 const compact = cents => money(cents).replace(/,00$/, '')
-const page = () => ['calendario','categorias','comparar'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'resumen'
+const page = () => ['calendario','categorias','comparar','pagos'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'resumen'
 const entries = () => rows.filter(r => r.date.startsWith(month))
 const visible = r => (!filters.category || r.category === filters.category)
   && (!filters.method || r.method === filters.method) && (!filters.date || r.date === filters.date)
@@ -83,6 +84,10 @@ function render() {
   $('#total').classList.toggle('long',whole.length > 10)
   $('#facts').innerHTML = plural(data.length) + (data.length ? ' <span>·</span> ' + compact(Math.round(total/days)) + ' por día' : ' registrados')
   $('#status').innerHTML = demo ? 'Vista de ejemplo' : 'Datos locales &nbsp; · &nbsp; <a href="/?demo">Ver ejemplo</a>'
+  if (page() === 'pagos') {
+    $('#view').innerHTML = payments.view()
+    return
+  }
   if (page() === 'comparar') {
     const report = getReport()
     $('#view').innerHTML = comparison(report)
@@ -376,7 +381,7 @@ function overview(data) {
         <div id="results">${results()}</div>
       </section>
     </div>
-    ${budgetPanel(sum(data))}
+    <div class="sideBudget">${budgetPanel(sum(data))}${payments.overview()}</div>
     ${data.length ? `<aside>
       <div class="heading"><h2>Por categoría</h2><a class="plain" title="Ver categorías" aria-label="Ver categorías" href="#categorias">${icon('arrow')}</a></div>
       ${distribution(data)}
@@ -435,6 +440,7 @@ function categoryPage(data) {
 
 function calendar(data) {
   const start = (new Date(month+'-01T12:00:00').getDay()+6)%7
+  const pending = Object.groupBy(payments.ledger(month).pending,p=>p.due)
   const map = Object.groupBy(data,r=>r.date)
   const max = Math.max(1,...Object.values(map).map(sum))
   let html = '<div class="heading"><h2>Calendario</h2><span>Elegí un día para ver o cargar gastos</span></div><div class="calendar">'
@@ -443,11 +449,12 @@ function calendar(data) {
   for (let i=1;i<=lastDay();i++) {
     const date = month+'-'+String(i).padStart(2,'0')
     const total = sum(map[date] || [])
-    html += `<button data-act="${total ? 'day' : 'new'}" data-value="${date}" class="${date===dateKey() ? 'today' : ''}"
-      aria-label="${dayName(date)} · ${total ? money(total) : 'Nuevo gasto'}" style="--heat:${total ? 6+total*24/max : 0}%">
-      ${i}${total ? '<small>'+compact(total)+'</small>' : ''}</button>`
+    const dues = pending[date]?.length
+    html += `<button data-act="${dues ? 'dayView' : total ? 'day' : 'new'}" data-value="${date}" class="${date===dateKey() ? 'today' : ''}"
+      aria-label="${dayName(date)} · ${total ? money(total) : dues ? 'Sin gastos' : 'Nuevo gasto'}${dues?' · '+dues+' por pagar':''}" style="--heat:${total ? 6+total*24/max : 0}%">
+      <span>${i}${dues ? '<i class="dueMark"></i>' : ''}</span>${total ? '<small>'+compact(total)+'</small>' : ''}</button>`
   }
-  return html+'</div>'
+  return html+'</div>' + (Object.keys(pending).length ? '<p class="dueKey"><i class="dueMark"></i> Pago pendiente · Elegí el día para ver el detalle.</p>' : '')
 }
 
 function dialog(title, body, save, onSave) {
@@ -472,6 +479,7 @@ function dialog(title, body, save, onSave) {
     }
   }
   if (!modal.open) modal.showModal()
+  modal.scrollTop = 0
   modal.querySelector('[autofocus]')?.focus()
 }
 
@@ -492,8 +500,9 @@ async function change(method, id, row) {
   } else {
     rows = await api(method,id,row)
   }
+  if (method === 'DELETE') payments.markDeleted(id)
   const targetMonth = row ? row.date.slice(0,7) : month
-  if (page() === 'comparar' && (targetMonth === reference || targetMonth === month)) render()
+  if ((page() === 'comparar' && (targetMonth === reference || targetMonth === month)) || (id && page() === 'pagos')) render()
   else if (targetMonth !== month || (row && !visible(row))) setMonth(targetMonth)
   else render()
   notice(method === 'DELETE' ? 'Gasto eliminado' : id ? 'Gasto actualizado' : 'Gasto registrado')
@@ -512,9 +521,10 @@ function expenseForm(row, preset='', copy=null) {
   const cat = categories.includes(preset) ? preset : filters.category
   dialog(row ? 'Editar gasto' : copy ? 'Repetir gasto' : 'Nuevo gasto', `
     ${shortcuts}
+    ${row && payments.linked(row.id) ? '<p class="planHint">Este gasto corresponde a un pago programado.</p>' : ''}
     <label>Monto en pesos argentinos
       <div class="amount"><span>$</span><input name="amount" aria-label="Monto" autofocus required inputmode="decimal" maxlength="18" autocomplete="off"
-        value="${initial ? fmt.format(initial.cents/100) : ''}" placeholder="0,00"></div>
+        ${row && payments.fixed(row.id)?'readonly':''} value="${initial ? fmt.format(initial.cents/100) : ''}" placeholder="0,00"></div>
     </label>
     <label>Concepto<input name="title" required maxlength="80" placeholder="Ej. Almuerzo" value="${esc(initial?.title || '')}"></label>
     <div class="pair">
@@ -530,6 +540,7 @@ function expenseForm(row, preset='', copy=null) {
     const item = {title:form.title.trim(),cents:parseAmount(form.amount),method:form.method,category:form.category,date:form.date}
     const error = validate(item)
     if (error) throw new Error(error)
+    if (row && payments.linked(row.id) && item.date > dateKey()) throw new Error('La fecha de pago no puede ser futura.')
     await change(row ? 'PUT' : 'POST',row?.id,item)
     if (form.again) {
       expenseForm(null,item.date)
@@ -567,7 +578,16 @@ function downloadCSV(content, name) {
   setTimeout(()=>URL.revokeObjectURL(link.href),1000)
 }
 
+const payments = paymentTools({
+  api, demo, dialog, notice, render, esc, compact, fmt, options, tile, monthName, setMonth,
+  get month() { return month },
+  get hidden() { return hidden },
+  get rows() { return rows },
+  set rows(value) { rows = value }
+})
+
 const actions = {
+  ...payments.actions,
   reveal:()=>$('#privacy').click(),
   aligned:()=>{ fullMonths = false; render() },
   whole:()=>{ fullMonths = true; render() },
@@ -613,7 +633,7 @@ const actions = {
   edit:id=>expenseForm(rows.find(r=>r.id === Number(id))),
   remove:id=>{
     const row = rows.find(r=>r.id === Number(id))
-    dialog('¿Eliminar gasto?', '<p>'+esc(row.title)+' · '+money(row.cents)+'</p><p>Esta acción no se puede deshacer.</p>',
+    dialog('¿Eliminar gasto?', '<p>'+esc(row.title)+' · '+money(row.cents)+'</p><p>'+(payments.linked(row.id) ? 'El vencimiento volverá a estar pendiente.' : 'Esta acción no se puede deshacer.')+'</p>',
       'Eliminar',()=>change('DELETE',row.id))
   },
   close:()=>modal.close(),
@@ -681,10 +701,10 @@ try {
     rows = example()
     budgets.set(month,55000000)
   } else {
-    const [expenses, limits] = await Promise.all([api(),api('GET','',undefined,'budgets')])
-    rows = expenses
+    const limits = await api('GET','',undefined,'budgets')
     budgets = new Map(limits.map(b=>[b.month,b.cents]))
   }
+  await payments.load()
   $('main').hidden = false
   render()
 } catch (error) {

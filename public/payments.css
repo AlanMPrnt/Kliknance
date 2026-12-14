@@ -1,0 +1,92 @@
+.sideBudget {border-left:1px solid var(--line);padding-left:12%;padding-bottom:21px}
+.sideBudget .budget {border:0;padding:0 0 16px}
+.payLink,.priorMonth,.dueKey,.dueHead,.dueInfo,.paymentRow,.forecast button,.dueTotal {display:flex;align-items:center}
+.payLink,.priorMonth {color:var(--link);gap:8px;font-weight:550;font-size:14px}
+.payLink {border-top:1px solid var(--line);padding-top:13px}
+.payLink svg:last-child {margin-left:auto}
+.payLink:hover span,.priorMonth:hover {text-decoration:underline}
+.paymentHead {margin-bottom:22px}
+.payGrid {display:grid;grid-template-columns:minmax(0,1.8fr) minmax(300px,1fr);gap:5%}
+.payGrid .switch {width:max-content;margin-bottom:18px}
+.paymentRow {gap:15px;border-bottom:1px solid var(--line);padding:14px 0}
+.paymentRow>b {font-weight:600;font-variant-numeric:tabular-nums}
+.paymentRow>b small {font-weight:400;color:var(--soft)}
+.dueInfo {flex:1;min-width:0;gap:13px;text-align:left;justify-content:start}
+.dueInfo:hover strong {text-decoration:underline}
+.dueHead {justify-content:space-between;gap:8px;margin:22px 0 4px;font-size:14px;font-weight:500;color:var(--soft)}
+.dueHead b {font-size:17px;color:var(--text);font-weight:600}
+.dateTile {width:44px;flex:none;border-radius:10px;display:grid;place-items:center;background:var(--hover);
+  padding:5px 0;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;line-height:1.2}
+.dateTile b {font-size:18px;font-weight:600;letter-spacing:-.6px}
+.urgent,.concept small.urgent {color:var(--link)}
+.dateTile.urgent {background:color-mix(in srgb,var(--accent) 10%,var(--page))}
+.record {background:var(--hover);font-size:13px;font-weight:600;border-radius:9px;padding:9px 12px;gap:5px}
+.record:hover {background:var(--text);color:var(--page)}
+.settled {color:#216855;font-size:13px}
+[data-theme=dark] .settled {color:#81c3aa}
+[data-theme=dark] .settled:hover {color:var(--page)}
+.forecast p,.planHint,.planEmpty p,.dueKey {font-size:14px;color:var(--soft);line-height:1.5}
+.planEmpty {padding:42px 12px}
+.planEmpty p {max-width:430px}
+.forecast p {margin:10px 0 17px}
+.forecast button {width:100%;gap:12px;justify-content:space-between;padding:11px 0;color:var(--soft);font-size:14px}
+.forecast button:hover {color:var(--link)}
+.forecast button>span:first-child {width:49px;text-align:left}
+.forecast button b {font-weight:550;color:var(--text);min-width:33%;text-align:right}
+.forecast .track {height:10px;flex:1;border-radius:3px;background:var(--hover);overflow:hidden}
+.forecast .track i {background:#438b83;height:100%;border-radius:3px}
+.forecast [aria-current] .track i {background:var(--accent)}
+.forecast [aria-current] {font-weight:650;color:var(--text)}
+.dueTotal {margin-top:13px;padding-top:15px;border-top:1px solid var(--line);justify-content:space-between;font-size:14px}
+.dueTotal strong {font-weight:600;font-size:17px}
+.dueMark {display:inline-block;background:var(--accent);width:7px;height:7px;border-radius:50%;margin-left:6px;vertical-align:middle}
+.dueKey {gap:6px;margin-top:14px}
+.payTitle {font-size:17px;font-weight:600;margin-bottom:4px}
+dialog .planHint {margin:5px 0 15px}
+.addToday {margin-top:18px}
+dialog .paymentRow {gap:8px;font-size:14px}
+dialog .dueInfo {gap:7px}
+dialog .dateTile {display:none}
+dialog .record {padding:8px}
+input:read-only:not([type=checkbox]), select:disabled {color:var(--soft)}
+@media(max-width:960px){
+  .sideBudget {padding-left:9%}
+  .payGrid {gap:3%;grid-template-columns:minmax(0,1.5fr) minmax(260px,1fr)}
+  .paymentRow {gap:9px}
+  .dueInfo {gap:9px}
+  .record {padding:9px}
+}
+@media(min-width:831px) and (max-width:930px){
+  nav {font-size:14px;gap:11px}
+  .top .primary {padding:0 11px}
+  .tools {gap:3px}
+}
+@media(max-width:760px){
+  .sideBudget {border:0;border-bottom:1px solid var(--line);order:-1;padding:0 0 16px}
+  .payGrid {display:block}
+  .forecast {margin-top:24px}
+  .paymentHead {margin-bottom:14px}
+  .payGrid .switch {width:100%}
+  .payGrid .switch button {flex:1;min-height:32px}
+}
+@media(max-width:540px){
+  nav {font-size:clamp(11px,3.15vw,14px)}
+  .paymentRow {display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:4px}
+  .dueInfo {grid-row:1 / 3;font-size:14px}
+  .paymentRow>b,.paymentRow>.record,.paymentRow>.settled {grid-column:2;justify-self:end;font-size:13px}
+  .record {padding:6px 9px}
+  .dueMark {margin-left:3px;width:5px;height:5px}
+  .dateTile {width:35px}
+  .dateTile b {font-size:16px}
+  .planHint {font-size:13px}
+  dialog select {min-width:0}
+}
+@media(max-height:720px){
+  dialog:has(.planHint) {padding:15px 20px;max-height:96dvh}
+  dialog:has(.planHint) .heading {margin-bottom:9px}
+  dialog:has(.planHint) label {margin-bottom:9px}
+  dialog:has(.planHint) :is(input,select) {padding:7px 8px;margin-top:3px}
+  dialog:has(.planHint) .amount input {margin:0;padding-left:0;font-size:23px}
+  dialog .planHint {font-size:13px;margin:4px 0 9px}
+  dialog:has(.planHint) .formActions {margin-top:12px}
+}

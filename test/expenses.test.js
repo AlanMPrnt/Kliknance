@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { occurrence, monthlyPayments, validatePlan } from '../public/schedules.js'
 import { createApp } from '../server.js'
 import { compareMonths, comparisonCSV, budgetStatus, timeline, recentExpenses, parseAmount, validate, shiftMonth, sum, breakdown, csv } from '../public/model.js'
 
@@ -175,4 +176,77 @@ test('Category changes reconcile and include purchases unique to either period',
   assert.equal(report.parts.reduce((n,p)=>n+p.diff,0),report.delta)
   assert.ok(comparisonCSV(report).endsWith('Total;1,31;2,80;-1,49'))
   assert.equal(comparisonCSV(report).includes(item.title),false)
+})
+
+const plan = {...item, date:'2024-01-31', kind:'installments', cents:10000, count:3, interval:1}
+const payment = {date:'2024-02-01',month:'2024-01',method:'Crédito',cents:3334}
+
+test('Schedules anchor to month end and return to the original date after February',()=>{
+  assert.equal(occurrence(plan,'2023-12'),null)
+  assert.equal(occurrence(plan,'2024-02').due,'2024-02-29')
+  assert.equal(occurrence(plan,'2024-03').due,'2024-03-31')
+  assert.equal(occurrence(plan,'2024-04'),null)
+  const annual = {...plan, date:'2024-02-29',kind:'subscription',count:0,interval:12}
+  assert.equal(occurrence(annual,'2024-03'),null)
+  assert.equal(occurrence(annual,'2025-02').due,'2025-02-28')
+  assert.equal(occurrence(annual,'2028-02').due,'2028-02-29')
+})
+
+test('Each possible installment count conserves the full purchase price in cents',()=>{
+  for (let count=2;count<=120;count++) {
+    const amounts = Array.from({length:count},(_,i)=>occurrence({...plan,count},shiftMonth('2024-01',i)).cents)
+    assert.equal(amounts.reduce((a,b)=>a+b,0),plan.cents)
+    assert.ok(Math.max(...amounts)-Math.min(...amounts)<=1)
+  }
+  for (const change of [{date:'2099-12-31'},{count:121},{count:1},{count:2.5},{cents:1},{kind:'other'},{interval:12}])
+    assert.ok(validatePlan({...plan,...change}))
+})
+
+test('A due item becomes one expense on its payment date and deleting it reopens that item',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'kliknance-dues-'))
+  const file=join(dir,'test.sqlite')
+  let app=await start(file)
+  t.after(async()=>{await app.close();rmSync(dir,{recursive:true})})
+  const state=await (await app.request('POST','/api/plans',plan)).json()
+  const path='/api/plans/'+state.plans[0].id
+  assert.deepEqual(state.expenses,[])
+  assert.equal(monthlyPayments(state,'2024-01').outstanding,3334)
+  assert.equal((await app.request('POST',path+'/pay',{...payment,cents:999})).status,400)
+  assert.equal((await app.request('POST',path+'/pay',{...payment,month:'2024-04'})).status,400)
+  const responses=await Promise.all([0,1].map(()=>app.request('POST',path+'/pay',payment)))
+  assert.deepEqual(responses.map(r=>r.status).sort(),[200,409])
+  await app.close()
+  app=await start(file)
+  const saved=await (await app.request('GET','/api/plans')).json()
+  assert.equal(saved.expenses.length,1)
+  assert.equal(saved.expenses[0].date,'2024-02-01')
+  assert.equal(monthlyPayments(saved,'2024-01').outstanding,0)
+  assert.equal(monthlyPayments(saved,'2024-02').outstanding,3333)
+  assert.equal((await app.request('PUT',path,{...plan,count:6})).status,409)
+  const expensePath='/api/expenses/'+saved.expenses[0].id
+  assert.equal((await app.request('PUT',expensePath,{...item,cents:123})).status,400)
+  assert.equal((await app.request('DELETE',expensePath)).status,200)
+  const reopened=await (await app.request('GET','/api/plans')).json()
+  assert.equal(monthlyPayments(reopened,'2024-01').outstanding,3334)
+  assert.deepEqual(reopened.links,[])
+})
+
+test('Changing a subscription or deleting a plan preserves posted expenses',async t=>{
+  const app=await start(':memory:')
+  t.after(app.close)
+  const subscription={...plan,kind:'subscription',count:0}
+  const path='/api/plans'
+  assert.equal((await app.request('POST',path,subscription,'https://example.org')).status,403)
+  assert.equal((await app.request('POST',path,{})).status,400)
+  const state=await (await app.request('POST',path,subscription)).json()
+  const route=path+'/'+state.plans[0].id
+  assert.equal((await app.request('POST',route+'/pay',{...payment,date:'2099-01-01'})).status,400)
+  await app.request('POST',route+'/pay',payment)
+  const changed=await (await app.request('PUT',route,{...subscription,cents:3000})).json()
+  assert.equal(monthlyPayments(changed,'2024-01').paid,payment.cents)
+  assert.equal(monthlyPayments(changed,'2024-02').outstanding,3000)
+  const removed=await (await app.request('DELETE',route)).json()
+  assert.deepEqual(removed.plans,[])
+  assert.deepEqual(removed.links,[])
+  assert.equal(removed.expenses[0].cents,payment.cents)
 })
