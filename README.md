@@ -33,6 +33,16 @@ Try the [interactive example](http://127.0.0.1:4317/?demo) while the server is r
 
 When upgrading from 0.1, restart the server and reload the page. Startup adds a budgets table to the existing database without rewriting expense records.
 
+## Compare spending
+
+Open **Comparar** or [try the demo with four months of expenses](http://127.0.0.1:4317/?demo#comparar). The month in the landscape is the primary month. Choose the preceding month or any earlier month with records from the dropdown.
+
+- **Mismos días** compares the current month through today with the same date range in the reference month. If the reference month is shorter, both periods stop on its last day. The landscape keeps showing the entire selected month.
+- **Mes completo** includes every recorded expense in each month, including future entries. Completed months always use this option.
+- Move over the chart or focus it and press the arrow keys to inspect cumulative totals. The solid line represents the selected month. The dashed line represents the reference month.
+- Differences use nominal ARS and subtract the reference amount from the selected amount. A positive difference means spending rose. No change is calculated if a period has no records.
+- Expand a category to inspect or edit its expenses. The comparison CSV contains category totals, date ranges and differences, without individual transaction titles.
+
 ## Data and privacy
 
 The server only listens on `127.0.0.1:4317`. This is a single-user app with no login or encryption. Use it on a trusted computer. Do not expose it through a public proxy. Avoid concurrent edits in multiple tabs.
@@ -47,4 +57,4 @@ node --test
 
 The server uses Node's built-in HTTP and SQLite modules. The browser loads native JavaScript modules and renders the landscape on canvas. Amounts are stored as integer cents and dates as local calendar dates. The integration tests use isolated temporary databases.
 
-Version 0.2 tracks expenses and optional spending limits in ARS only. There is no income ledger, bank connection, account sync or analytics service.
+Version 0.3 tracks expenses and optional spending limits in ARS only. There is no income ledger, bank connection, account sync or analytics service.

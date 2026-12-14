@@ -1,4 +1,4 @@
-import { categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn } from './model.js'
+import { categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
 import { paint } from './landscape.js'
 import { icon } from './icons.js'
 import { example } from './demo.js'
@@ -12,6 +12,7 @@ const currentMonth = () => dateKey().slice(0, 7)
 const emptyFilters = () => ({ q: '', category: '', method: '', date: '' })
 let rows = [], month = currentMonth(), filters = emptyFilters()
 let budgets = new Map(), cumulative = false
+let reference, fullMonths = false
 let dark = localStorage.theme === 'dark'
 let hidden = localStorage.hideAmounts === 'yes'
 let search = false, busy = false, timer
@@ -20,14 +21,14 @@ const normalize = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowe
 const fmt = new Intl.NumberFormat('es-AR',{minimumFractionDigits:2, maximumFractionDigits:2})
 const money = cents => hidden ? '•••••' : '$ ' + fmt.format(cents/100)
 const compact = cents => money(cents).replace(/,00$/, '')
-const page = () => ['calendario','categorias'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'resumen'
+const page = () => ['calendario','categorias','comparar'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'resumen'
 const entries = () => rows.filter(r => r.date.startsWith(month))
 const visible = r => (!filters.category || r.category === filters.category)
   && (!filters.method || r.method === filters.method) && (!filters.date || r.date === filters.date)
   && normalize(r.title).includes(normalize(filters.q.trim()))
 const matches = () => entries().filter(visible)
 const lastDay = () => daysIn(month)
-const monthName = () => allMonths[Number(month.slice(5))-1] + ' ' + month.slice(0,4)
+const monthName = (key = month) => allMonths[Number(key.slice(5))-1] + ' ' + key.slice(0,4)
 const plural = n => n === 1 ? '1 gasto' : n + ' gastos'
 const buttons = (act, label, symbol) =>
   `<button class="plain" data-act="${act}" title="${label}" aria-label="${label}">${icon(symbol)}</button>`
@@ -55,6 +56,10 @@ function theme() {
 }
 function setMonth(value) {
   if (value < '1900-01' || value > '2099-12') return
+  if (value !== month) {
+    reference = undefined
+    fullMonths = false
+  }
   month = value
   filters = emptyFilters()
   search = false
@@ -78,6 +83,17 @@ function render() {
   $('#total').classList.toggle('long',whole.length > 10)
   $('#facts').innerHTML = plural(data.length) + (data.length ? ' <span>·</span> ' + compact(Math.round(total/days)) + ' por día' : ' registrados')
   $('#status').innerHTML = demo ? 'Vista de ejemplo' : 'Datos locales &nbsp; · &nbsp; <a href="/?demo">Ver ejemplo</a>'
+  if (page() === 'comparar') {
+    const report = getReport()
+    $('#view').innerHTML = comparison(report)
+    if ($('#reference')) $('#reference').onchange = e => {
+      reference = e.target.value
+      render()
+      $('#reference').focus()
+    }
+    if (report?.ready && !hidden) bindComparison(report)
+    return
+  }
   $('#view').innerHTML = page() === 'calendario' ? calendar(data) : page() === 'categorias' ?
     categoryPage(data) : overview(data)
   bindChart()
@@ -90,6 +106,154 @@ function render() {
       if (e.key === 'Escape') actions.search()
     })
   }
+}
+
+function referenceMonths() {
+  const previous = shiftMonth(month,-1)
+  const history = new Set(rows.map(r=>r.date.slice(0,7)).filter(key=>key < month))
+  if (previous >= '1900-01') history.add(previous)
+  return [...history].sort().reverse()
+}
+
+function getReport() {
+  const choices = referenceMonths()
+  if (!choices.includes(reference)) reference = choices[0]
+  if (!reference) return null
+  return compareMonths(rows,month,reference,dateKey(),fullMonths)
+}
+
+function formatDelta(n) {
+  if (hidden) return money(0)
+  return (n > 0 ? '+' : n < 0 ? '−' : '') + compact(Math.abs(n))
+}
+
+function changePct(n, base) {
+  if (!base) return 'Sin base'
+  if (!n) return 'Sin cambios'
+  const ratio = Math.abs(n) / base * 100
+  const amount = ratio < .1 ? '<0,1' : ratio.toLocaleString('es-AR',{maximumFractionDigits:1})
+  return amount + '% ' + (n>0 ? 'más' : 'menos')
+}
+
+function comparisonChart(a,b) {
+  const span = Math.max(a.days,b.days)
+  const max = Math.max(a.total,b.total)
+  const x = i => (1000*i/span).toFixed(2)
+  const y = value => (150 - value*145/max).toFixed(2)
+  const curve = p => 'M0 150' + p.series.map((d,i) =>
+    ' H'+x(i+.5)+' V'+y(d.cumulative)+' H'+x(i+1)).join('')
+  const labels = Array.from({length:span},(_,i)=>i+1)
+    .filter(i=>i===1 || i===span || (i%5===0 && span-i>2))
+    .map(i=>`<span style="left:${i*100/span}%">${i}</span>`).join('')
+  return `<div class="curves">
+    <div class="keyRow">
+      ${[a,b].map((p,i)=>`<div><span class="key k${i}">${monthName(p.key)}</span><b id="value${i}">${compact(p.total)}</b></div>`).join('')}
+      <small id="readDay">Acumulado</small>
+    </div>
+    <div class="lines">
+      <svg viewBox="0 0 1000 156" preserveAspectRatio="none" aria-hidden="true">
+        <defs><linearGradient id="wash" x1="0" x2="0" y1="0" y2="1">
+          <stop stop-color="var(--accent)" stop-opacity=".15"/><stop offset="100%" stop-color="var(--accent)" stop-opacity=".015"/>
+        </linearGradient></defs>
+        <path d="${curve(a)} L${x(a.days)} 150 Z" fill="url(#wash)"/>
+        <path class="line previous" d="${curve(b)}"/>
+        <path class="line" d="${curve(a)}"/>
+      </svg>
+      <div class="dates">${labels}</div>
+      <i id="guide" hidden></i>
+      <input type="range" aria-label="Gasto acumulado por día" min="1" max="${span}" value="${span}" id="scrub">
+    </div>
+  </div>`
+}
+
+function bindComparison({a,b}) {
+  const slider = $('#scrub')
+  if (!slider) return
+  const guide = $('#guide')
+  const update = day => {
+    const amounts = [a,b].map((p,i)=>{
+      const value = !day ? compact(p.total) : day > p.days ? '—' : compact(p.series[day-1].cumulative)
+      $('#value'+i).textContent = value
+      return monthName(p.key) + ' ' + value
+    })
+    guide.hidden = !day
+    if (day) guide.style.left = 100*day/Number(slider.max)+'%'
+    $('#readDay').textContent = day ? 'Día '+day : 'Acumulado'
+    slider.setAttribute('aria-valuetext', (day ? 'Día '+day : 'Totales')+', '+amounts.join(', '))
+  }
+  slider.onpointermove = e=>{
+    if (e.pointerType !== 'mouse') return
+    const box = slider.getBoundingClientRect()
+    slider.value = Math.ceil((e.clientX-box.left)*Number(slider.max)/box.width)
+    update(Number(slider.value))
+  }
+  slider.oninput = slider.onfocus = () => update(Number(slider.value))
+  slider.onpointerleave = slider.onblur = () => update(null)
+  update(null)
+}
+
+function categoryDetails(part,a,b) {
+  const group = (period,list) => `<div><h4>${monthName(period.key)} · ${plural(list.length)}</h4>
+    ${list.length ? list.map(row=>`<button data-act="edit" data-value="${row.id}">
+      <small>${row.date.slice(8)}/${row.date.slice(5,7)}</small><span>${esc(row.title)}</span><b>${compact(row.cents)}</b>
+    </button>`).join('') : '<p>Sin movimientos en este período.</p>'}</div>`
+  return `<details id="detail-${part.index}">
+    <summary>
+      <span>${tile(part.index)}${part.name}</span>
+      <span data-month="${monthName(a.key).slice(0,3)}">${compact(part.amount)}</span>
+      <span data-month="${monthName(b.key).slice(0,3)}">${compact(part.before)}</span>
+      <span class="${part.diff > 0 ? 'more' : part.diff < 0 ? 'less' : ''}">${formatDelta(part.diff)}</span>${icon('next',16)}
+    </summary>
+    <div class="paired">${group(a,part.left)}${group(b,part.right)}</div>
+  </details>`
+}
+
+function comparison(report) {
+  const controls = month === currentMonth() ? `<div class="switch" role="group" aria-label="Período">
+    <button data-act="aligned" aria-pressed="${!fullMonths}">Mismos días</button>
+    <button data-act="whole" aria-pressed="${fullMonths}">Mes completo</button>
+  </div>` : ''
+  const picker = report ? `<select id="reference" aria-label="Mes de referencia">
+    ${referenceMonths().map(key=>`<option value="${key}" ${key===reference?'selected':''}>${monthName(key)}</option>`).join('')}
+  </select>` : ''
+  const heading = `<div class="compareHead">
+    <h2>Comparar ${picker ? 'con' : ''}</h2>${picker}${controls}
+    ${report?.ready && !hidden ? buttons('reportCSV','Exportar comparación','download') : ''}
+  </div>`
+  if (!report) return heading+'<p class="periodNote">Elegí un mes posterior a enero de 1900.</p>'
+  const {a,b,partial,ready,parts,delta} = report
+  const note = partial ? (a.days === 1 ? 'Solo el día 1 de ambos meses.' : 'Del 1 al '+a.days+' de ambos meses.')
+    : 'Meses completos, con todos los gastos registrados.'
+  const intro = heading + `<p class="periodNote">${note} Importes en pesos, sin ajustar por inflación.</p>`
+  if (hidden) return intro + '<div class="empty"><button class="text" data-act="reveal">'+icon('eye')+' Mostrar importes para comparar</button></div>'
+  if (!ready) {
+    const missing = !a.items.length ? a : b
+    const title = !a.items.length && !b.items.length ? 'Necesitás gastos en los dos períodos' :
+      'Sin gastos en '+monthName(missing.key).toLowerCase()+' para estos días'
+    const demoLink = !demo ? '<a href="/?demo#comparar">Probar con datos de ejemplo</a>' : ''
+    return intro + `<div class="empty">
+      ${icon('chart',32)}<h3>${title}</h3>
+      <p>Con gastos en ambos períodos vas a ver la diferencia por categoría.</p>
+      <button class="text" data-act="new" data-value="${missing.key===currentMonth()?dateKey():missing.key+'-01'}">${icon('plus')} Cargar en ${monthName(missing.key).toLowerCase()}</button>
+      ${demoLink}
+    </div>`
+  }
+  const drivers = [parts.find(p=>p.diff>0),parts.find(p=>p.diff<0)].filter(Boolean)
+  return intro + `<div class="compareGrid">
+    ${comparisonChart(a,b)}
+    <section class="delta">
+      <h3>Diferencia total</h3>
+      <strong class="${delta>0?'more':delta<0?'less':''}">${formatDelta(delta)}</strong>
+      <p>${delta ? changePct(delta,b.total)+' que en '+monthName(b.key).toLowerCase() : 'Mismo gasto en ambos períodos'}</p>
+      ${drivers.map(p=>`<button data-act="detail" data-value="${p.index}">
+        <span>${p.diff>0?'Mayor suba':'Mayor baja'} · ${p.name}</span><b>${formatDelta(p.diff)}</b>${icon('next',15)}</button>`).join('')}
+    </section>
+  </div>
+  <section class="changes">
+    <h2>Cambios por categoría</h2>
+    <div class="compareLabels"><span>Categoría</span><span>${monthName(a.key)}</span><span>${monthName(b.key)}</span><span>Diferencia</span></div>
+    ${parts.map(part=>categoryDetails(part,a,b)).join('')}
+  </section>`
 }
 
 function budgetPanel(spent) {
@@ -329,7 +493,8 @@ async function change(method, id, row) {
     rows = await api(method,id,row)
   }
   const targetMonth = row ? row.date.slice(0,7) : month
-  if (targetMonth !== month || (row && !visible(row))) setMonth(targetMonth)
+  if (page() === 'comparar' && (targetMonth === reference || targetMonth === month)) render()
+  else if (targetMonth !== month || (row && !visible(row))) setMonth(targetMonth)
   else render()
   notice(method === 'DELETE' ? 'Gasto eliminado' : id ? 'Gasto actualizado' : 'Gasto registrado')
 }
@@ -394,7 +559,28 @@ function chooseMonth(year) {
     <button type="button" class="text" data-act="selectMonth" data-value="${currentMonth()}">Ir al mes actual</button>`)
 }
 
+function downloadCSV(content, name) {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([content],{type:'text/csv;charset=utf-8'}))
+  link.download = 'Kliknance-'+name+(demo ? '-ejemplo' : '')+'.csv'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
+
 const actions = {
+  reveal:()=>$('#privacy').click(),
+  aligned:()=>{ fullMonths = false; render() },
+  whole:()=>{ fullMonths = true; render() },
+  detail:index=>{
+    const panel = $('#detail-'+index)
+    panel.open = true
+    panel.querySelector('summary').focus({preventScroll:true})
+    panel.scrollIntoView({block:'center'})
+  },
+  reportCSV:()=>{
+    const report = getReport()
+    if (report?.ready && !hidden) downloadCSV(comparisonCSV(report),month+'-vs-'+reference)
+  },
   budget:budgetForm,
   previousLimit:()=>{
     modal.querySelector('[name="amount"]').value = fmt.format(budgets.get(shiftMonth(month,-1))/100)
@@ -452,11 +638,7 @@ const actions = {
   export:()=>{
     const data = matches()
     if (!data.length) return notice('No hay gastos para exportar')
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(new Blob([csv(data)],{type:'text/csv;charset=utf-8'}))
-    link.download = 'Kliknance-'+month+(demo ? '-ejemplo' : '')+'.csv'
-    link.click()
-    setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+    downloadCSV(csv(data),month)
   }
 }
 

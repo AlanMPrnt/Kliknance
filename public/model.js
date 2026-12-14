@@ -104,3 +104,37 @@ export function csv(rows) {
   ].map(field).join(';'))
   return '\uFEFFFecha;Concepto;Categoría;Medio de pago;Monto ARS\r\n' + lines.join('\r\n')
 }
+
+// Compare like periods during the current month, and whole months after closing.
+export function compareMonths(rows, month, reference, today = dateKey(), full = false) {
+  const current = today.slice(0,7)
+  const partial = !full && month === current
+  const cutoff = partial ? Math.min(Number(today.slice(-2)),daysIn(reference)) : null
+  function period(key) {
+    const days = cutoff ?? daysIn(key)
+    const end = key + '-' + String(days).padStart(2,'0')
+    const items = rows.filter(r => r.date.startsWith(key) && r.date <= end)
+    return { key, days, items, total: sum(items), series: timeline(items,key).slice(0,days) }
+  }
+  const a = period(month), b = period(reference)
+  const ready = a.items.length > 0 && b.items.length > 0
+  const parts = categories.map((name,index)=>{
+    const left = a.items.filter(r=>r.category === name)
+    const right = b.items.filter(r=>r.category === name)
+    const amount = sum(left), before = sum(right)
+    return { name, index, left, right, amount, before, diff:amount-before }
+  }).filter(p=>p.amount || p.before).sort((p,q)=>Math.abs(q.diff)-Math.abs(p.diff) || q.amount-p.amount)
+  return { a, b, partial, ready, parts, delta: ready ? a.total-b.total : null }
+}
+
+export function comparisonCSV(report) {
+  const format = n => (n / 100).toFixed(2).replace('.',',')
+  const label = p => p.key + ' (1-' + p.days + ')'
+  const {a,b,parts,delta} = report
+  if (!report.ready) return ''
+  const lines = parts.map(p=>[p.name,format(p.amount),format(p.before),format(p.diff)])
+  return '\uFEFF' + [
+    ['Categoría',label(a)+' ARS',label(b)+' ARS','Diferencia ARS'],
+    ...lines, ['Total',format(a.total),format(b.total),format(delta)]
+  ].map(row=>row.join(';')).join('\r\n')
+}

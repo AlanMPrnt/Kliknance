@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp } from '../server.js'
-import { budgetStatus, timeline, recentExpenses, parseAmount, validate, shiftMonth, sum, breakdown, csv } from '../public/model.js'
+import { compareMonths, comparisonCSV, budgetStatus, timeline, recentExpenses, parseAmount, validate, shiftMonth, sum, breakdown, csv } from '../public/model.js'
 
 const item = {title:'Café', cents:123456, date:'2024-02-29', category:'Comida', method:'Débito'}
 
@@ -132,4 +132,47 @@ test('Recent suggestions use the latest version of each concept',()=>{
   const recent = recentExpenses([item,{...item,title:'CAFÉ',cents:99},{...item,title:'Otro'}])
   assert.equal(recent.length,2)
   assert.equal(recent[0].cents,item.cents)
+})
+
+const spend = (date,cents,category='Comida') => ({...item,date,cents,category})
+
+test('Like-for-like comparisons exclude future expenses and later days in the reference month',()=>{
+  const data = [spend('2026-01-14',100),spend('2026-01-15',900),spend('2025-12-01',80),spend('2025-12-15',300)]
+  const report = compareMonths(data,'2026-01','2025-12','2026-01-14')
+  assert.equal(report.delta,20)
+  assert.equal(report.a.days,14)
+  assert.equal(report.b.days,14)
+  assert.equal(report.a.series.at(-1).cumulative,100)
+  assert.equal(compareMonths(data,'2026-01','2025-12','2026-01-14',true).delta,620)
+})
+
+test('A February reference caps a partial month but preserves closed months in full',()=>{
+  const data = [spend('2024-03-01',100),spend('2024-03-30',200),spend('2024-02-29',80)]
+  const open = compareMonths(data,'2024-03','2024-02','2024-03-31')
+  assert.equal(open.a.days,29)
+  assert.equal(open.delta,20)
+  const closed = compareMonths(data,'2024-03','2024-02','2024-04-02')
+  assert.equal(closed.a.days,31)
+  assert.equal(closed.b.days,29)
+  assert.equal(closed.delta,220)
+})
+
+test('A missing month is not reported as a saving or exported as a comparison',()=>{
+  const data = [spend('2025-02-10',100)]
+  for (const month of ['2025-02','2025-03','2025-04']) {
+    const report = compareMonths(data,month,shiftMonth(month,-1),'2025-05-01')
+    assert.equal(report.ready,false)
+    assert.equal(report.delta,null)
+    assert.equal(comparisonCSV(report),'')
+  }
+})
+
+test('Category changes reconcile and include purchases unique to either period',()=>{
+  const data = [spend('2025-01-02',250,'Ocio'),spend('2025-02-01',101,'Hogar'),
+    spend('2025-02-01',30),spend('2025-01-05',30)]
+  const report = compareMonths(data,'2025-02','2025-01','2025-03-01')
+  assert.deepEqual(report.parts.map(p=>[p.name,p.diff]),[['Ocio',-250],['Hogar',101],['Comida',0]])
+  assert.equal(report.parts.reduce((n,p)=>n+p.diff,0),report.delta)
+  assert.ok(comparisonCSV(report).endsWith('Total;1,31;2,80;-1,49'))
+  assert.equal(comparisonCSV(report).includes(item.title),false)
 })
