@@ -1,6 +1,6 @@
 {
   "name": "kliknance",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local monthly expense tracker",
   "private": true,
   "type": "module",

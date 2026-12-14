@@ -24,6 +24,15 @@ Try the [interactive example](http://127.0.0.1:4317/?demo) while the server is r
 - Choose a day or category to narrow the list. Search ignores accents and capitalization. CSV exports include the visible results with full amounts, even when display privacy is enabled.
 - The sun and moon switch themes. The eye masks amounts on the overview. Display preferences stay in browser storage.
 
+## Monthly spending tools
+
+- **Presupuesto** lets you set an optional ARS limit for each month or reuse the previous month's limit. The remaining amount is divided by the days left, including today, and rounded down to cents. Going over the limit shows the excess without blocking new entries. Removing a limit leaves expenses untouched.
+- **Actividad** switches between daily totals and cumulative spending. Select a bar to see that day's entries or pick an empty day to add one. Filters apply to the list and CSV export. The chart and budget always cover the selected month.
+- **Nuevo gasto** offers the last three distinct descriptions as shortcuts. You can also open any entry and choose **Repetir gasto** to prepare a copy dated today. Review the details before saving. **Guardar y cargar otro** keeps the date for the next entry.
+- Press **N** to add an expense or **/** to search from the overview.
+
+When upgrading from 0.1, restart the server and reload the page. Startup adds a budgets table to the existing database without rewriting expense records.
+
 ## Data and privacy
 
 The server only listens on `127.0.0.1:4317`. This is a single-user app with no login or encryption. Use it on a trusted computer. Do not expose it through a public proxy. Avoid concurrent edits in multiple tabs.
@@ -38,4 +47,4 @@ node --test
 
 The server uses Node's built-in HTTP and SQLite modules. The browser loads native JavaScript modules and renders the landscape on canvas. Amounts are stored as integer cents and dates as local calendar dates. The integration tests use isolated temporary databases.
 
-Version 0.1 tracks expenses in ARS only. There is no income ledger, bank connection, account sync or analytics service.
+Version 0.2 tracks expenses and optional spending limits in ARS only. There is no income ledger, bank connection, account sync or analytics service.

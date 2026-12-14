@@ -1,4 +1,4 @@
-import { categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv } from './model.js'
+import { categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn } from './model.js'
 import { paint } from './landscape.js'
 import { icon } from './icons.js'
 import { example } from './demo.js'
@@ -11,6 +11,7 @@ const allMonths = 'Enero Febrero Marzo Abril Mayo Junio Julio Agosto Septiembre 
 const currentMonth = () => dateKey().slice(0, 7)
 const emptyFilters = () => ({ q: '', category: '', method: '', date: '' })
 let rows = [], month = currentMonth(), filters = emptyFilters()
+let budgets = new Map(), cumulative = false
 let dark = localStorage.theme === 'dark'
 let hidden = localStorage.hideAmounts === 'yes'
 let search = false, busy = false, timer
@@ -21,10 +22,11 @@ const money = cents => hidden ? '•••••' : '$ ' + fmt.format(cents/100)
 const compact = cents => money(cents).replace(/,00$/, '')
 const page = () => ['calendario','categorias'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'resumen'
 const entries = () => rows.filter(r => r.date.startsWith(month))
-const matches = () => entries().filter(r => (!filters.category || r.category === filters.category)
+const visible = r => (!filters.category || r.category === filters.category)
   && (!filters.method || r.method === filters.method) && (!filters.date || r.date === filters.date)
-  && normalize(r.title).includes(normalize(filters.q.trim())))
-const lastDay = () => new Date(+month.slice(0,4), +month.slice(5), 0).getDate()
+  && normalize(r.title).includes(normalize(filters.q.trim()))
+const matches = () => entries().filter(visible)
+const lastDay = () => daysIn(month)
 const monthName = () => allMonths[Number(month.slice(5))-1] + ' ' + month.slice(0,4)
 const plural = n => n === 1 ? '1 gasto' : n + ' gastos'
 const buttons = (act, label, symbol) =>
@@ -78,6 +80,7 @@ function render() {
   $('#status').innerHTML = demo ? 'Vista de ejemplo' : 'Datos locales &nbsp; · &nbsp; <a href="/?demo">Ver ejemplo</a>'
   $('#view').innerHTML = page() === 'calendario' ? calendar(data) : page() === 'categorias' ?
     categoryPage(data) : overview(data)
+  bindChart()
   if ($('#search')) {
     $('#search').addEventListener('input', e => {
       filters.q = e.target.value
@@ -89,26 +92,131 @@ function render() {
   }
 }
 
+function budgetPanel(spent) {
+  const limit = budgets.get(month)
+  if (!limit) {
+    return `<section class="budget">
+      <h2>Presupuesto</h2>
+      <p>Elegí un límite para ver cuánto te queda por día.</p>
+      <button class="text" data-act="budget">${icon('target',18)} Definir límite mensual</button>
+    </section>`
+  }
+  const {balance, progress, perDay, days} = budgetStatus(limit, spent, month)
+  let message = 'El mes terminó'
+  if (balance < 0) message = 'Superaste el límite mensual'
+  else if (!balance) message = 'Alcanzaste el límite mensual'
+  else if (days) message = compact(perDay) + ' por día · ' + days + (days === 1 ? ' día restante' : ' días restantes')
+  return `<section class="budget ${balance < 0 ? 'over' : ''}">
+    <div class="heading"><h2>Presupuesto</h2>${buttons('budget','Editar presupuesto','edit')}</div>
+    <div class="balance"><strong>${compact(Math.abs(balance))}</strong> ${balance < 0 ? 'de exceso' : days ? 'disponibles' : 'sin gastar'}</div>
+    <div class="gauge" aria-hidden="true"><i style="width:${hidden ? 0 : Math.min(100, progress)}%"></i></div>
+    <div class="limit"><span>${hidden ? '' : progress.toLocaleString('es-AR',{maximumFractionDigits:1})+'% usado'}</span><span>Límite ${compact(limit)}</span></div>
+    <p>${message}</p>
+  </section>`
+}
+
+async function updateBudget(cents) {
+  if (demo) {
+    if (cents) budgets.set(month,cents)
+    else budgets.delete(month)
+  } else {
+    const result = await api(cents ? 'PUT' : 'DELETE',month,cents ? { cents } : undefined,'budgets')
+    budgets = new Map(result.map(b=>[b.month,b.cents]))
+  }
+  render()
+  notice(cents ? 'Presupuesto guardado' : 'Límite eliminado')
+}
+
+function budgetForm() {
+  const limit = budgets.get(month)
+  const previous = budgets.get(shiftMonth(month,-1))
+  dialog('Presupuesto mensual', `
+    <label>Límite para ${monthName().toLowerCase()}
+      <div class="amount"><span>$</span><input name="amount" aria-label="Presupuesto en ARS" required autofocus inputmode="decimal"
+        maxlength="18" autocomplete="off" value="${limit ? fmt.format(limit/100) : ''}" placeholder="0,00"></div>
+    </label>
+    ${previous ? '<button type="button" class="text" data-act="previousLimit">Usar el límite anterior · '+compact(previous)+'</button>' : ''}
+    <p class="formNote">Solo se aplica a este mes. Si lo superás, podés seguir registrando gastos.</p>
+    ${limit ? '<button type="button" class="danger" data-act="dropBudget">'+icon('trash',16)+' Quitar límite</button>' : ''}
+    `, 'Guardar límite', async form => {
+      const cents = parseAmount(form.amount)
+      const error = amountError(cents)
+      if (error) throw new Error(error)
+      await updateBudget(cents)
+    })
+}
+
+function activity(data) {
+  const series = timeline(data,month)
+  const peak = series.reduce((a,b)=>b.total > a.total ? b : a)
+  const end = series.findLast(d=>d.total)
+  const today = dateKey()
+  const key = cumulative ? 'cumulative' : 'total'
+  const max = cumulative ? end.cumulative : peak.total
+  const initial = cumulative ? end : peak
+  const marks = [1, 5, 10, 15, 20, 25, series.length]
+  const bars = series.map((d,i)=>{
+    const projected = d.date > today && d.date > end.date
+    const height = projected ? 0 : 100 * d[key] / max
+    const label = dayName(d.date) + ' · ' + (projected ? 'Sin registros' : compact(d[key]) + (cumulative ? ' acumulados' : ''))
+    const active = d.date === filters.date || (!filters.date && d === initial)
+    return `<button class="column ${active ? 'selected' : ''} ${height ? '' : 'emptyBar'}"
+      data-act="${d.count ? 'day' : 'new'}" data-value="${d.date}" data-info="${label}"
+      aria-label="${label} · ${d.count ? 'Ver gastos' : 'Nuevo gasto'}">
+      <i style="height:${height}%"></i><span>${marks.includes(i+1) ? i+1 : ''}</span></button>`
+  }).join('')
+  return `<section class="activity">
+    <div class="heading"><h2>Actividad</h2>
+      <div class="switch" role="group" aria-label="Vista del gráfico">
+        <button data-act="daily" aria-pressed="${!cumulative}">Diario</button>
+        <button data-act="cumulative" aria-pressed="${cumulative}">Acumulado</button>
+      </div>
+    </div>
+    <p id="reading">${cumulative ? 'Hasta el ' : 'Máximo el '}${Number(initial.date.slice(-2))} de ${allMonths[Number(month.slice(5))-1].toLowerCase()} · <b>${compact(initial[key])}</b></p>
+    <div class="plot">${bars}</div>
+  </section>`
+}
+
+function bindChart() {
+  const plot = $('.plot')
+  if (!plot) return
+  const reading = $('#reading')
+  const original = reading.innerHTML
+  const showValue = e => {
+    const button = e.target.closest('.column')
+    if (button) reading.textContent = button.dataset.info
+  }
+  const reset = () => { reading.innerHTML = original }
+  plot.addEventListener('pointerover',showValue)
+  plot.addEventListener('focusin',showValue)
+  plot.addEventListener('pointerleave',reset)
+  plot.addEventListener('focusout',reset)
+}
+
 function overview(data) {
   const active = ['category','method','date'].some(k => filters[k])
   return `<div class="overview">
-    <section class="movements">
-      <div class="heading">
-        <h2>Movimientos</h2>
-        <div class="actions">
-          ${buttons('search', 'Buscar gasto',search ? 'close' : 'search')}
-          ${buttons('filters','Filtrar gastos','filter')}
-          ${buttons('export','Exportar a CSV','download')}
+    <div class="ledger">
+      ${data.length && !hidden ? activity(data) : ''}
+      <section class="movements">
+        <div class="heading">
+          <h2>Movimientos</h2>
+          <div class="actions">
+            ${buttons('search', 'Buscar gasto',search ? 'close' : 'search')}
+            ${buttons('filters','Filtrar gastos','filter')}
+            ${buttons('export','Exportar a CSV','download')}
+          </div>
         </div>
-      </div>
-      ${search ? '<input id="search" type="search" placeholder="Buscar por concepto…" aria-label="Buscar por concepto" value="'+esc(filters.q)+'">' : ''}
-      ${active ? `<button class="chip" data-act="clear">${[filters.category,filters.method,filters.date && dayName(filters.date)].filter(Boolean).join(' · ')} ${icon('close',15)}</button>` : ''}
-      <div id="results">${results()}</div>
-    </section>
-    <aside>
+        ${search ? '<input id="search" type="search" placeholder="Buscar por concepto…" aria-label="Buscar por concepto" value="'+esc(filters.q)+'">' : ''}
+        ${active ? `<button class="chip" data-act="clear">${[filters.category,filters.method,filters.date && dayName(filters.date)].filter(Boolean).join(' · ')} ${icon('close',15)}</button>` : ''}
+        <div id="results">${results()}</div>
+      </section>
+    </div>
+    ${budgetPanel(sum(data))}
+    ${data.length ? `<aside>
       <div class="heading"><h2>Por categoría</h2><a class="plain" title="Ver categorías" aria-label="Ver categorías" href="#categorias">${icon('arrow')}</a></div>
       ${distribution(data)}
-    </aside>
+    </aside>` : ''}
   </div>`
 }
 
@@ -126,7 +234,7 @@ function results() {
   const header = Object.values(filters).some(Boolean)
     ? `<div class="subtotal">${plural(filtered.length)} · ${money(sum(filtered))}</div>` : ''
   return header + Object.entries(Object.groupBy(filtered, row => row.date)).map(([date, items]) =>
-    `<section class="day"><h3>${dayName(date)}</h3>
+    `<section class="day"><h3>${dayName(date)} ${items.length > 1 ? '<span>'+compact(sum(items))+'</span>' : ''}</h3>
       ${items.map(r => `<button class="entry" data-act="edit" data-value="${r.id}">
         ${tile(categories.indexOf(r.category))}
         <span class="concept"><strong>${esc(r.title)}</strong><small>${r.category} &nbsp;·&nbsp; ${r.method}</small></span>
@@ -191,8 +299,8 @@ function dialog(title, body, save, onSave) {
     if (busy || !onSave) return
     busy = true
     try {
-      await onSave(Object.fromEntries(new FormData(e.target)))
-      modal.close()
+      const keepOpen = await onSave(Object.fromEntries(new FormData(e.target)))
+      if (!keepOpen) modal.close()
     } catch (error) {
       $('#warning').textContent = error.message
     } finally {
@@ -203,8 +311,8 @@ function dialog(title, body, save, onSave) {
   modal.querySelector('[autofocus]')?.focus()
 }
 
-async function api(method='GET', id='', row) {
-  const response = await fetch('/api/expenses' + (id ? '/'+id : ''), {
+async function api(method='GET', id='', row, collection='expenses') {
+  const response = await fetch('/api/' + collection + (id ? '/'+id : ''), {
     method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(row)
   })
   const result = await response.json()
@@ -220,31 +328,52 @@ async function change(method, id, row) {
   } else {
     rows = await api(method,id,row)
   }
-  setMonth(row ? row.date.slice(0,7) : month)
+  const targetMonth = row ? row.date.slice(0,7) : month
+  if (targetMonth !== month || (row && !visible(row))) setMonth(targetMonth)
+  else render()
   notice(method === 'DELETE' ? 'Gasto eliminado' : id ? 'Gasto actualizado' : 'Gasto registrado')
 }
 
-function expenseForm(row, preset='') {
+function expenseForm(row, preset='', copy=null) {
+  const initial = row || copy
+  const recent = recentExpenses(rows)
+  const shortcuts = !initial && recent.length ? `
+    <div class="recents">
+      <span>Repetir reciente</span>
+      <div>${recent.map(item=>`<button type="button" data-act="repeat" data-value="${item.id}"
+        class="c${categories.indexOf(item.category)}" title="${esc(item.title)}">${icon(categories.indexOf(item.category),15)}<span>${esc(item.title)}</span></button>`).join('')}</div>
+    </div>` : ''
   const date = preset.includes('-') ? preset : filters.date || (month === currentMonth() ? dateKey() : month+'-01')
   const cat = categories.includes(preset) ? preset : filters.category
-  dialog(row ? 'Editar gasto' : 'Nuevo gasto', `
+  dialog(row ? 'Editar gasto' : copy ? 'Repetir gasto' : 'Nuevo gasto', `
+    ${shortcuts}
     <label>Monto en pesos argentinos
       <div class="amount"><span>$</span><input name="amount" aria-label="Monto" autofocus required inputmode="decimal" maxlength="18" autocomplete="off"
-        value="${row ? fmt.format(row.cents/100) : ''}" placeholder="0,00"></div>
+        value="${initial ? fmt.format(initial.cents/100) : ''}" placeholder="0,00"></div>
     </label>
-    <label>Concepto<input name="title" required maxlength="80" placeholder="Ej. Almuerzo" value="${esc(row?.title || '')}"></label>
+    <label>Concepto<input name="title" required maxlength="80" placeholder="Ej. Almuerzo" value="${esc(initial?.title || '')}"></label>
     <div class="pair">
-      <label>Categoría<select name="category">${options(categories,row?.category || cat)}</select></label>
-      <label>Medio de pago<select name="method">${options(methods,row?.method || filters.method)}</select></label>
+      <label>Categoría<select name="category">${options(categories,initial?.category || cat)}</select></label>
+      <label>Medio de pago<select name="method">${options(methods,initial?.method || filters.method)}</select></label>
     </div>
     <label>Fecha<input type="date" name="date" required min="1900-01-01" max="2099-12-31" value="${row?.date || date}"></label>
-    ${row ? '<button class="danger" type="button" data-act="remove" data-value="'+row.id+'">'+icon('trash',16)+' Eliminar gasto</button>' : ''}
+    ${row ? `<div class="rowTools">
+      <button class="text" type="button" data-act="copy" data-value="${row.id}">${icon('copy',16)} Repetir gasto</button>
+      <button class="danger" type="button" data-act="remove" data-value="${row.id}">${icon('trash',16)} Eliminar gasto</button>
+    </div>` : '<label class="again"><input type="checkbox" name="again"> Guardar y cargar otro</label><span role="status" id="saved"></span>'}
     `, row ? 'Guardar cambios' : 'Guardar gasto', async form => {
     const item = {title:form.title.trim(),cents:parseAmount(form.amount),method:form.method,category:form.category,date:form.date}
     const error = validate(item)
     if (error) throw new Error(error)
     await change(row ? 'PUT' : 'POST',row?.id,item)
+    if (form.again) {
+      expenseForm(null,item.date)
+      modal.querySelector('[name="again"]').checked = true
+      $('#saved').textContent = 'Gasto guardado. Podés cargar el siguiente.'
+      return true
+    }
   })
+  if (copy) modal.querySelector('[name="amount"]').select()
 }
 
 function drill(key,value) {
@@ -252,7 +381,7 @@ function drill(key,value) {
   search = false
   if (page() !== 'resumen') history.pushState(null, '', '#resumen')
   render()
-  $('.movements').scrollIntoView({block:'nearest'})
+  $('.movements').scrollIntoView({block:'start'})
 }
 
 function chooseMonth(year) {
@@ -266,12 +395,35 @@ function chooseMonth(year) {
 }
 
 const actions = {
+  budget:budgetForm,
+  previousLimit:()=>{
+    modal.querySelector('[name="amount"]').value = fmt.format(budgets.get(shiftMonth(month,-1))/100)
+  },
+  dropBudget:()=>dialog('¿Quitar límite?', '<p>Se quita el presupuesto de '+monthName().toLowerCase()+'. Tus gastos se conservan.</p>',
+    'Quitar límite',()=>updateBudget(null)),
+  daily:()=>{ cumulative = false; render() },
+  cumulative:()=>{ cumulative = true; render() },
   prev:()=>setMonth(shiftMonth(month,-1)), next:()=>setMonth(shiftMonth(month,1)),
   month:()=>chooseMonth(+month.slice(0,4)),
   backYear:()=>chooseMonth(Math.max(1900,+$('#year').textContent-1)),
   nextYear:()=>chooseMonth(Math.min(2099,+$('#year').textContent+1)),
   selectMonth:value=>{ modal.close(); setMonth(value) },
   new:value=>expenseForm(null,value),
+  copy:id=>expenseForm(null, dateKey(), rows.find(r=>r.id === Number(id))),
+  repeat:id=>{
+    const item = rows.find(r=>r.id === Number(id))
+    const fields = modal.querySelector('form').elements
+    const replaceAmount = !fields.amount.value || fields.amount.value === fields.amount.dataset.suggested
+    fields.title.value = item.title
+    fields.category.value = item.category
+    fields.method.value = item.method
+    if (replaceAmount) {
+      fields.amount.value = fmt.format(item.cents/100)
+      fields.amount.dataset.suggested = fields.amount.value
+    }
+    fields.amount.focus()
+    fields.amount.select()
+  },
   edit:id=>expenseForm(rows.find(r=>r.id === Number(id))),
   remove:id=>{
     const row = rows.find(r=>r.id === Number(id))
@@ -326,12 +478,31 @@ document.addEventListener('click',e=>{
   e.preventDefault()
   actions[btn.dataset.act](btn.dataset.value)
 })
+document.addEventListener('keydown',e=>{
+  if (modal.open || busy || e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('main').hidden
+    || e.target.matches('input,textarea,select,[contenteditable]')) return
+  if (e.key.toLowerCase() === 'n') {
+    e.preventDefault()
+    actions.new()
+  } else if (e.key === '/' && page() === 'resumen') {
+    e.preventDefault()
+    if (!search) actions.search()
+    $('#search').focus()
+  }
+})
 window.addEventListener('hashchange',()=>{ filters=emptyFilters(); search=false; render() })
 modal.addEventListener('cancel',e=>{ if(busy) e.preventDefault() })
 new ResizeObserver(()=>paint(canvas,dark)).observe(canvas)
 theme()
 try {
-  rows = demo ? example() : await api()
+  if (demo) {
+    rows = example()
+    budgets.set(month,55000000)
+  } else {
+    const [expenses, limits] = await Promise.all([api(),api('GET','',undefined,'budgets')])
+    rows = expenses
+    budgets = new Map(limits.map(b=>[b.month,b.cents]))
+  }
   $('main').hidden = false
   render()
 } catch (error) {

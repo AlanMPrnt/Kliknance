@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { readFileSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
-import { validate } from './public/model.js'
+import { validate, amountError } from './public/model.js'
 
 const root = new URL('./public/', import.meta.url)
 const types = {
@@ -20,7 +20,14 @@ export function createApp(filename) {
     cents INTEGER NOT NULL CHECK(cents > 0),
     category TEXT NOT NULL, method TEXT NOT NULL
   ) STRICT;
-  CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date DESC, id DESC);`)
+  CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date DESC, id DESC);
+  CREATE TABLE IF NOT EXISTS budgets (
+    month TEXT PRIMARY KEY, cents INTEGER NOT NULL CHECK(cents > 0)
+  ) STRICT;`)
+  const budgets = db.prepare('SELECT month, cents FROM budgets ORDER BY month')
+  const saveBudget = db.prepare(`INSERT INTO budgets(month, cents) VALUES (?, ?)
+    ON CONFLICT(month) DO UPDATE SET cents=excluded.cents`)
+  const removeBudget = db.prepare('DELETE FROM budgets WHERE month=?')
   const list = db.prepare('SELECT * FROM expenses ORDER BY date DESC, id DESC')
   const add = db.prepare('INSERT INTO expenses (date,title,cents,category,method) VALUES (?,?,?,?,?)')
   const edit = db.prepare('UPDATE expenses SET date=?,title=?,cents=?,category=?,method=? WHERE id=?')
@@ -47,14 +54,20 @@ export function createApp(filename) {
         return res.end(content)
       }
       if (path === '/api/expenses' && method === 'GET') return send(200, list.all())
+      if (path === '/api/budgets' && method === 'GET') return send(200, budgets.all())
+      const period = path.match(/^\/api\/budgets\/((?:19|20)\d\d-(?:0[1-9]|1[0-2]))$/)?.[1]
       const match = path.match(/^\/api\/expenses\/(\d+)$/)
-      if (!(match && ['PUT', 'DELETE'].includes(method)) && !(path === '/api/expenses' && method === 'POST'))
+      if (!((match || period) && ['PUT', 'DELETE'].includes(method)) && !(path === '/api/expenses' && method === 'POST'))
         return send(404, 'Ruta desconocida.')
       if (headers.origin !== 'http://' + host || headers['content-type'] !== 'application/json')
         return send(403, 'Solicitud no permitida.')
       const id = match ? Number(match[1]) : null
       let result
       if (method === 'DELETE') {
+        if (period) {
+          removeBudget.run(period)
+          return send(200, budgets.all())
+        }
         result = remove.run(id)
       } else {
         let body = ''
@@ -65,6 +78,12 @@ export function createApp(filename) {
         }
         let row
         try { row = JSON.parse(body) } catch { return send(400, 'JSON inválido.') }
+        if (period) {
+          const error = amountError(row?.cents)
+          if (error) return send(400, error)
+          saveBudget.run(period, row.cents)
+          return send(200, budgets.all())
+        }
         const error = validate(row)
         if (error) return send(400, error)
         const values = [row.date, row.title.trim(), row.cents, row.category, row.method]

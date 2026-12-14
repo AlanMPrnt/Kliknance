@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp } from '../server.js'
-import { parseAmount, validate, shiftMonth, sum, breakdown, csv } from '../public/model.js'
+import { budgetStatus, timeline, recentExpenses, parseAmount, validate, shiftMonth, sum, breakdown, csv } from '../public/model.js'
 
 const item = {title:'Café', cents:123456, date:'2024-02-29', category:'Comida', method:'Débito'}
 
@@ -75,4 +75,61 @@ test('Only same-origin writes and public assets are allowed',async t=>{
   for (const file of ['/data/kliknance.sqlite','/.git/config','/server.js','/package.json'])
     assert.equal((await app.request('GET',file)).status,404)
   assert.deepEqual(await (await app.request('GET','/api/expenses')).json(),[])
+})
+
+test('A budget is optional, independent for each month and persists after restart',async t=>{
+  const dir = mkdtempSync(join(tmpdir(),'kliknance-budget-'))
+  const file = join(dir,'test.sqlite')
+  let app = await start(file)
+  t.after(async()=>{ await app.close(); rmSync(dir,{recursive:true}) })
+  const path = '/api/budgets'
+  const may = path+'/2026-05'
+  await app.request('POST','/api/expenses',item)
+  assert.deepEqual(await (await app.request('GET',path)).json(),[])
+  await app.request('PUT',may,{cents:50000})
+  await app.request('PUT',may,{cents:30000})
+  await app.request('PUT',path+'/2026-06',{cents:10000})
+  await app.close()
+  app = await start(file)
+  assert.deepEqual(await (await app.request('GET',path)).json(),[
+    {month:'2026-05', cents:30000},{month:'2026-06',cents:10000}
+  ])
+  assert.deepEqual(await (await app.request('DELETE',may)).json(),[{month:'2026-06',cents:10000}])
+  assert.equal((await (await app.request('GET','/api/expenses')).json()).length,1)
+})
+
+test('Invalid and cross-origin limits never reach storage',async t=>{
+  const app = await start(':memory:')
+  t.after(app.close)
+  const path = '/api/budgets/2026-12'
+  for (const cents of [0, -1, 0.1, '100', 100000000000, null])
+    assert.equal((await app.request('PUT',path,{cents})).status,400)
+  assert.equal((await app.request('PUT','/api/budgets/2025-13',{cents:1})).status,404)
+  assert.equal((await app.request('PUT',path,{cents:20},'https://example.org')).status,403)
+  assert.deepEqual(await (await app.request('GET','/api/budgets')).json(),[])
+})
+
+test('Spendable amount includes today and rounds down in cents',()=>{
+  const today = '2024-02-27'
+  const status = budgetStatus(10000,5000,'2024-02',today)
+  assert.deepEqual(status,{balance:5000,days:3,perDay:1666,progress:50})
+  assert.equal(budgetStatus(100,130,'2024-02',today).perDay,0)
+  assert.equal(budgetStatus(100,130,'2024-02',today).balance,-30)
+  assert.equal(budgetStatus(100,130,'2024-02',today).progress,130)
+  assert.equal(budgetStatus(100,50,'2024-01',today).days,0)
+  assert.equal(budgetStatus(100,50,'2024-03',today).days,31)
+})
+
+test('Daily and cumulative views handle empty days and leap years',()=>{
+  const series = timeline([item,item,{...item,date:'2024-02-01',cents:10},{...item,date:'2024-01-31'}],'2024-02')
+  assert.equal(series.length,29)
+  assert.equal(series[1].total,0)
+  assert.equal(series[1].cumulative,10)
+  assert.deepEqual(series.at(-1),{date:'2024-02-29',total:246912,count:2,cumulative:246922})
+})
+
+test('Recent suggestions use the latest version of each concept',()=>{
+  const recent = recentExpenses([item,{...item,title:'CAFÉ',cents:99},{...item,title:'Otro'}])
+  assert.equal(recent.length,2)
+  assert.equal(recent[0].cents,item.cents)
 })
