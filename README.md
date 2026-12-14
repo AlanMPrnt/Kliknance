@@ -1,0 +1,41 @@
+# Kliknance
+
+A personal expense tracker in Argentine Spanish. Record a purchase, see where the money went, and drill down by day or category. All entries stay in a SQLite file on the computer running the app.
+
+## Run locally
+
+Requires Node.js 24 or newer. No package installation, credentials or external services are needed.
+
+```sh
+git clone https://github.com/AlanMPrnt/Kliknance.git
+cd Kliknance
+node server.js
+```
+
+On Windows, double-click **Kliknance.cmd** in the project folder to start the same server. Open [Kliknance](http://127.0.0.1:4317/) in your browser. Keep the terminal open while using the app and press Ctrl+C to stop it.
+
+Try the [interactive example](http://127.0.0.1:4317/?demo) while the server is running. It uses a separate, in-memory collection of fictional expenses. Reloading the example discards edits.
+
+## Using the tracker
+
+- Enter a positive amount in ARS, a description, a category, a payment method and a date. Both `1.234,56` and `1234.56` work. A single dot before three digits is a thousands separator.
+- Select a row to edit or delete it. Use the arrows or the month name to change periods.
+- The summary always shows the full month. The daily average divides the total by elapsed calendar days for the current month and by the month length otherwise.
+- Choose a day or category to narrow the list. Search ignores accents and capitalization. CSV exports include the visible results with full amounts, even when display privacy is enabled.
+- The sun and moon switch themes. The eye masks amounts on the overview. Display preferences stay in browser storage.
+
+## Data and privacy
+
+The server only listens on `127.0.0.1:4317`. This is a single-user app with no login or encryption. Use it on a trusted computer. Do not expose it through a public proxy. Avoid concurrent edits in multiple tabs.
+
+The database is created at `data/kliknance.sqlite` on first start. Stop the server and copy this file somewhere private to back it up. To restore, stop the server, save a copy of the current file and replace it with the backup. Keep the database and exported CSV files out of version control. Moving to a fresh clone does not transfer your data.
+
+## Development
+
+```sh
+node --test
+```
+
+The server uses Node's built-in HTTP and SQLite modules. The browser loads native JavaScript modules and renders the landscape on canvas. Amounts are stored as integer cents and dates as local calendar dates. The integration tests use isolated temporary databases.
+
+Version 0.1 tracks expenses in ARS only. There is no income ledger, bank connection, account sync or analytics service.

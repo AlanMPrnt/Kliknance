@@ -1,0 +1,95 @@
+import { createServer } from 'node:http'
+import { DatabaseSync } from 'node:sqlite'
+import { readFileSync, mkdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { resolve } from 'node:path'
+import { validate } from './public/model.js'
+
+const root = new URL('./public/', import.meta.url)
+const types = {
+  '/': 'text/html', '/style.css': 'text/css', '/mark.svg': 'image/svg+xml',
+  '/app.js': 'text/javascript', '/landscape.js': 'text/javascript',
+  '/model.js': 'text/javascript', '/icons.js': 'text/javascript', '/demo.js': 'text/javascript'
+}
+
+export function createApp(filename) {
+  const db = new DatabaseSync(filename)
+  db.exec(`CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    date TEXT NOT NULL, title TEXT NOT NULL,
+    cents INTEGER NOT NULL CHECK(cents > 0),
+    category TEXT NOT NULL, method TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS expenses_date ON expenses(date DESC, id DESC);`)
+  const list = db.prepare('SELECT * FROM expenses ORDER BY date DESC, id DESC')
+  const add = db.prepare('INSERT INTO expenses (date,title,cents,category,method) VALUES (?,?,?,?,?)')
+  const edit = db.prepare('UPDATE expenses SET date=?,title=?,cents=?,category=?,method=? WHERE id=?')
+  const remove = db.prepare('DELETE FROM expenses WHERE id=?')
+  const server = createServer(async (req, res) => {
+    const host = '127.0.0.1:' + server.address().port
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'")
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    const send = (status, data) => {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(JSON.stringify(data))
+    }
+    try {
+      const { method, headers } = req
+      if (headers.host !== host || (headers.origin && headers.origin !== 'http://' + host)
+        || (headers['sec-fetch-site'] === 'cross-site' && headers['sec-fetch-mode'] !== 'navigate'))
+        return send(403, 'Origen no permitido.')
+      const path = req.url.split('?')[0]
+      if (method === 'GET' && Object.hasOwn(types, path)) {
+        const file = new URL(path === '/' ? 'index.html' : path.slice(1), root)
+        const content = readFileSync(file)
+        res.writeHead(200, { 'Content-Type': types[path] + '; charset=utf-8' })
+        return res.end(content)
+      }
+      if (path === '/api/expenses' && method === 'GET') return send(200, list.all())
+      const match = path.match(/^\/api\/expenses\/(\d+)$/)
+      if (!(match && ['PUT', 'DELETE'].includes(method)) && !(path === '/api/expenses' && method === 'POST'))
+        return send(404, 'Ruta desconocida.')
+      if (headers.origin !== 'http://' + host || headers['content-type'] !== 'application/json')
+        return send(403, 'Solicitud no permitida.')
+      const id = match ? Number(match[1]) : null
+      let result
+      if (method === 'DELETE') {
+        result = remove.run(id)
+      } else {
+        let body = ''
+        req.setEncoding('utf8')
+        for await (const part of req) {
+          body += part
+          if (body.length > 4096) return send(413, 'El registro es demasiado largo.')
+        }
+        let row
+        try { row = JSON.parse(body) } catch { return send(400, 'JSON inválido.') }
+        const error = validate(row)
+        if (error) return send(400, error)
+        const values = [row.date, row.title.trim(), row.cents, row.category, row.method]
+        result = match ? edit.run(...values, id) : add.run(...values)
+      }
+      if (!result.changes) return send(404, 'El gasto ya no existe. Actualizá la página.')
+      send(200, list.all())
+    } catch {
+      send(500, 'No se pudo acceder a la base local. Volvé a intentar.')
+    }
+  })
+  server.on('close', () => db.close())
+  return server
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const data = new URL('./data/', import.meta.url)
+  mkdirSync(data, { recursive: true })
+  const server = createApp(fileURLToPath(new URL('kliknance.sqlite', data)))
+  const url = 'http://127.0.0.1:4317'
+  server.on('error', err => {
+    console.error(err.code === 'EADDRINUSE' ? 'El puerto 4317 está en uso. Si Kliknance ya está abierto, visitá ' + url : err.message)
+    process.exitCode = 1
+  })
+  server.listen(4317, '127.0.0.1', () => {
+    console.log('Kliknance   ' + url + '\nCtrl+C para cerrar el servidor.')
+  })
+}

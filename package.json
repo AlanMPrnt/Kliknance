@@ -1,0 +1,12 @@
+{
+  "name": "kliknance",
+  "version": "0.1.0",
+  "description": "Local monthly expense tracker",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  }
+}
