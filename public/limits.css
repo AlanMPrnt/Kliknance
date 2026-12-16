@@ -1,0 +1,81 @@
+.budget,.capKey {--color:#418779}
+[data-theme=dark] :is(.budget,.capKey) {--color:#75bca9}
+.meter {display:flex;height:9px;background:var(--line);border-radius:6px;position:relative;overflow:hidden;margin:8px 0}
+.meter i,.budgetLine i,.capKey i {background:var(--color)}
+.meter .stripes,.budgetLine .stripes,.capKey .stripes {
+  background:repeating-linear-gradient(115deg,var(--color) 0 2px,transparent 2px 4px),color-mix(in srgb,var(--color) 14%,var(--page))
+}
+.meter em {position:absolute;top:0;bottom:0;width:3px;background:var(--page);transform:translateX(-50%)}
+.budget .meter {height:12px;margin:13px 0}
+.budgetLine,.capKey,.capKey span,.budgetLine span,.capAlert,.capTop,.capBottom,.capRow summary,.capField span,.capDetail>div,.impact span {display:flex;align-items:center}
+.budgetLine,.capKey,.capBottom,.capTop small,.capDetail small {color:var(--soft);font-size:13px;font-weight:400}
+.budgetLine,.impact span,.capBottom,.capTop {justify-content:space-between;gap:8px}
+.budgetLine {padding:4px 0}
+.budgetLine span,.capKey span,.capAlert,.capField span {gap:7px}
+.budgetLine b,.impact b,.capRow b,.capTop strong {font-weight:600;font-variant-numeric:tabular-nums}
+.budgetLine b {color:var(--text)}
+.capKey i,.budgetLine i {width:14px;height:9px;border-radius:2px}
+.capAlert {font-size:14px;color:var(--link);font-weight:500;margin-top:10px}
+.capAlert:hover,a.budgetLine:hover {text-decoration:underline}
+.capGrid {display:grid;grid-template-columns:minmax(0,1.8fr) minmax(270px,1fr);gap:5%;align-items:start}
+.capKey {margin:18px 0 6px;gap:16px}
+.capKey>span:last-child {margin-left:auto}
+.capRow {border-bottom:1px solid var(--line)}
+.capRow summary {padding:16px 0;gap:16px;cursor:pointer;list-style:none}
+.capRow summary::-webkit-details-marker {display:none}
+.capRow summary:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+.capRow summary>svg {color:var(--soft)}
+.capRow[open] summary>svg {transform:rotate(90deg)}
+.capRow summary:hover {background:var(--hover);box-shadow:8px 0 var(--hover),-8px 0 var(--hover)}
+.capBody {flex:1;min-width:0}
+.capTop,.capBottom {flex-wrap:wrap;row-gap:3px;overflow-wrap:anywhere}
+.capTop b,.capBottom>span:last-child {margin-left:auto}
+.capBottom {margin-top:6px}
+.capBottom .urgent {font-weight:600}
+.capDetail {background:var(--hover);border-radius:12px;padding:10px 18px;margin-bottom:14px}
+.capDetail h3 {font-size:13px;font-weight:500;color:var(--soft);margin:8px 0}
+.capDetail>button {display:flex;width:100%;font-size:14px;padding:9px 0;gap:12px}
+.capDetail>button span {text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.capDetail>button:hover {color:var(--link)}
+.capDetail>button b {margin-left:auto;white-space:nowrap}
+.capDetail>div {justify-content:space-between;gap:6px 16px;flex-wrap:wrap;font-size:13px}
+.capDetail>div button {padding:8px 0}
+.capNote {padding-top:18px;border-top:1px solid var(--line)}
+.capFields {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}
+.capField {margin-bottom:0}
+.capField svg {color:color-mix(in srgb,var(--color) 85%,var(--text))}
+.capField input {padding:10px;font-variant-numeric:tabular-nums}
+.capSum,.useLast {font-size:14px;margin-top:14px}
+dialog:has(.capFields) {width:min(575px,94%)}
+.impact:not(:empty) {background:var(--hover);padding:10px 13px;border-radius:11px;font-size:13px;line-height:1.55;margin-bottom:13px}
+.impact small {display:block;color:var(--soft);font-size:12px;margin-top:4px}
+@media(max-width:760px){
+  .capGrid {display:block}
+  .capGrid .sideBudget {margin-top:20px;border:0}
+  .capKey {gap:10px;font-size:12px}
+  .capRow summary {gap:10px;padding:14px 0}
+}
+@media(max-width:540px){
+  .capFields {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .capTop {font-size:14px}
+  .capTop small,.capBottom {font-size:12px}
+  .capKey {flex-wrap:wrap}
+  .capRow summary {gap:8px}
+  .capDetail {padding:8px 12px}
+  .capTop b {font-size:13px}
+}
+@media(max-height:740px){
+  dialog:has(.impact,.capFields) {max-height:96dvh;padding:14px 20px}
+  dialog:has(.impact,.capFields) .heading {margin-bottom:9px}
+  dialog:has(.impact) label {margin-bottom:8px}
+  dialog:has(.impact) :is(input,select) {padding:7px;margin-top:3px}
+  dialog:has(.impact) .amount input {margin:0;font-size:23px;padding-left:0}
+  dialog:has(.impact,.capFields) .formActions {margin-top:10px}
+  dialog:has(.impact) .recents {margin-bottom:8px}
+}
+@media(max-height:620px){
+  dialog:has(.impact) .recents>span {display:none}
+  dialog:has(.impact) .formActions {position:sticky;bottom:0;background:var(--paper);padding:4px 0}
+  dialog:has(.impact) .impact:not(:empty) {line-height:1.35;padding:7px 10px;margin-bottom:8px}
+  dialog:has(.impact) .again {margin:0}
+}

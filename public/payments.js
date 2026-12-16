@@ -164,7 +164,8 @@ export function paymentTools(ctx) {
       </div></label>
       <label>Fecha de pago<input type="date" name="date" value="${today}" min="1900-01-01" max="${today}" required></label>
       <label>Medio de pago<select name="method">${options(methods,plan.method)}</select></label>
-      <p class="planHint">Se sumará a tus gastos en la fecha de pago. Kliknance solo registra el movimiento.</p>
+      <div class="impact" role="status"></div>
+      <p class="planHint">El gasto cuenta en la fecha del pago. Kliknance solo registra el movimiento.</p>
     `,'Registrar pago',async form=>{
       const expense = {title:plan.title,category:plan.category,cents:parseAmount(form.amount),date:form.date,method:form.method}
       const error = validate(expense)
@@ -178,6 +179,7 @@ export function paymentTools(ctx) {
       render()
       notice('Pago registrado el '+shortDate(expense.date))
     })
+    ctx.previewPayment(item)
   }
 
   function firstUnpaid(plan) {
@@ -187,8 +189,9 @@ export function paymentTools(ctx) {
     return occurrence(plan,key)
   }
 
-  function overview() {
+  function overview(hasLimit) {
     const {pending,outstanding} = ledger(ctx.month)
+    if (hasLimit && pending.length && !ctx.hidden) return ''
     const message = pending.length ? compact(outstanding)+' pendientes' : plans.length ? 'Sin pagos pendientes' : 'Programar pagos y cuotas'
     return `<a class="payLink" href="#pagos">${icon('calendar',17)}<span>${message}</span>${icon('next',15)}</a>`
   }
