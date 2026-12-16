@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { occurrence, monthlyPayments, validatePlan } from '../public/schedules.js'
+import { projection, byCategory, previewRoom, validateCaps } from '../public/limits.js'
 import { createApp } from '../server.js'
 import { compareMonths, comparisonCSV, budgetStatus, timeline, recentExpenses, parseAmount, validate, shiftMonth, sum, breakdown, csv } from '../public/model.js'
 
@@ -249,4 +250,75 @@ test('Changing a subscription or deleting a plan preserves posted expenses',asyn
   assert.deepEqual(removed.plans,[])
   assert.deepEqual(removed.links,[])
   assert.equal(removed.expenses[0].cents,payment.cents)
+})
+
+const pendingFood = {plan:{category:'Comida'},cents:5000}
+test('Remaining budget is net of the pending month, without changing posted spending',()=>{
+  const now = projection([item],[pendingFood],130001,'2024-02','2024-02-28')
+  assert.equal(now.balance,1545)
+  assert.equal(now.spent,123456)
+  assert.equal(now.days,2)
+  assert.equal(now.perDay,772)
+  const paid = projection([item,{cents:5000}],[],130001,'2024-02','2024-02-28')
+  assert.equal(paid.balance,now.balance)
+  assert.equal(paid.reserved,0)
+  const over = projection([item],[pendingFood],125000,'2024-02','2024-02-29')
+  assert.equal(over.balance,-3456)
+  assert.equal(over.perDay,0)
+})
+
+test('Independent caps flag overages first, including a category with only pending items',()=>{
+  const parts = byCategory([item],[{plan:{category:'Ocio'},cents:5}],{Comida:item.cents,Ocio:4})
+  assert.equal(parts[0].name,'Ocio')
+  assert.equal(parts[0].balance,-1)
+  assert.equal(parts[0].spent,0)
+  assert.equal(parts[1].balance,0)
+  assert.equal(parts[2].balance,null)
+})
+
+test('Preview replaces the original expense and follows the new date and category',()=>{
+  const rows = [{...item,id:1},{...item,id:2,cents:900,date:'2024-03-01'}]
+  const caps = {Comida:6500,Ocio:8000}
+  const draft = {...item,cents:1400}
+  assert.deepEqual(previewRoom(rows,[pendingFood],7000,caps,draft,1),{month:600,category:100})
+  assert.deepEqual(previewRoom(rows,[pendingFood],7000,caps,{...draft,category:'Ocio'},1),{month:600,category:6600})
+  assert.deepEqual(previewRoom(rows,[],7000,caps,{...draft,date:'2024-03-02'},1),{month:4700,category:4200})
+  assert.deepEqual(previewRoom(rows,[],0,{},draft),{month:null,category:null})
+  assert.equal(rows[0].cents,item.cents)
+})
+
+test('Category limits persist by month, reject invalid batches and leave the monthly budget untouched',async t=>{
+  const dir = mkdtempSync(join(tmpdir(),'kliknance-'))
+  const file = join(dir,'caps.sqlite')
+  let app = await start(file)
+  t.after(async()=>{await app.close(); rmSync(dir,{recursive:true})})
+  const path = '/api/limits'
+  const key = path+'/2024-02'
+  const values = {Comida:100900,Salud:3005}
+  assert.equal((await app.request('PUT',key,values,'https://example.com')).status,403)
+  assert.equal((await app.request('PUT',path+'/2024-13',values)).status,404)
+  await app.request('PUT','/api/budgets/2024-02',{cents:200000})
+  assert.equal((await app.request('PUT',key,values)).status,200)
+  for (const bad of [null,[],true,{Otros:-1},{Otros:0},{Otros:3.2},{Comida:200,Unknown:100},{Salud:'100'}]) {
+    assert.ok(validateCaps(bad))
+    assert.equal((await app.request('PUT',key,bad)).status,400)
+  }
+  await app.close()
+  app = await start(file)
+  assert.deepEqual(await (await app.request('GET',path)).json(),[
+    {month:'2024-02',category:'Comida',cents:100900},{month:'2024-02',category:'Salud',cents:3005}
+  ])
+  await app.request('PUT',path+'/2024-03',{Hogar:1})
+  assert.deepEqual(await (await app.request('PUT',key,{})).json(),[{month:'2024-03',category:'Hogar',cents:1}])
+  assert.deepEqual(await (await app.request('GET','/api/budgets')).json(),[{month:'2024-02',cents:200000}])
+})
+
+test('Payment preview reserves only other bills and distinguishes two months of the same plan',()=>{
+  const plan = {id:1,category:'Comida'}
+  const bill = {plan,due:'2024-02-10',cents:600}
+  const next = {plan,due:'2024-03-10',cents:650}
+  const caps = {Comida:1000}
+  const paid = {...item,cents:530}
+  assert.deepEqual(previewRoom([], [bill],1500,caps,paid,null,bill),{month:970,category:470})
+  assert.deepEqual(previewRoom([], [next],1500,caps,{...paid,date:'2024-03-02'},null,bill),{month:320,category:-180})
 })

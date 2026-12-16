@@ -26,12 +26,22 @@ Try the [interactive example](http://127.0.0.1:4317/?demo) while the server is r
 
 ## Monthly spending tools
 
-- **Presupuesto** lets you set an optional ARS limit for each month or reuse the previous month's limit. The remaining amount is divided by the days left, including today, and rounded down to cents. Going over the limit shows the excess without blocking new entries. Removing a limit leaves expenses untouched.
+- **Presupuesto** lets you set an optional ARS limit for each month or reuse the previous month's limit. Available funds equal the monthly limit less recorded expenses and unpaid bills due that month. The daily allowance divides a positive remainder by the days left, including today, rounded down to cents. Going over the limit shows the excess without blocking new entries. Removing a limit leaves expenses untouched.
 - **Actividad** switches between daily totals and cumulative spending. Select a bar to see that day's entries or pick an empty day to add one. Filters apply to the list and CSV export. The chart and budget always cover the selected month.
 - **Nuevo gasto** offers the last three distinct descriptions as shortcuts. You can also open any entry and choose **Repetir gasto** to prepare a copy dated today. Review the details before saving. **Guardar y cargar otro** keeps the date for the next entry.
 - Press **N** to add an expense or **/** to search from the overview.
 
 When upgrading from 0.1, restart the server and reload the page. Startup adds a budgets table to the existing database without rewriting expense records.
+
+## Category budgets
+
+Open **Categorías** or [try the example](http://127.0.0.1:4317/?demo#categorias). Choose **Definir límites** or **Editar límites** to set a monthly cap for any of the nine categories. Leave a field empty to remove its cap. You can copy the previous month's limits and adjust them before saving. Each category limit works independently of the overall monthly budget.
+
+- Solid bars show posted spending. Stripes show unpaid amounts due that month. Categories over their limit appear first. Expand a category to see its upcoming bills and latest expenses.
+- When entering an expense or recording a payment, the preview shows how much would remain in the category and month. Editing replaces the original amount. Use **Registrar pago** on a scheduled item to clear its pending amount.
+- A bill due in a previous month stays there until recorded. The expense counts toward the month you actually paid it. Amounts shown as available are budget estimates, not bank balances.
+
+Restart the server and refresh the page after upgrading. Startup adds a category limits table without rewriting existing data.
 
 ## Bills, subscriptions and installments
 
@@ -67,4 +77,4 @@ node --test
 
 The server uses Node's built-in HTTP and SQLite modules. The browser loads native JavaScript modules and renders the landscape on canvas. Amounts are stored as integer cents and dates as local calendar dates. The integration tests use isolated temporary databases.
 
-Version 0.4 tracks expenses, scheduled payments and optional spending limits in ARS only. There is no income ledger, bank connection, account sync or analytics service.
+Version 0.5 tracks expenses, scheduled payments and optional spending limits in ARS only. There is no income ledger, bank connection, account sync or analytics service.

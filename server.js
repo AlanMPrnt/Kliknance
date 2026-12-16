@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { readFileSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
+import { validateCaps } from './public/limits.js'
 import { planStore } from './plan-store.js'
 import { validate, amountError, dateKey } from './public/model.js'
 
@@ -10,6 +11,7 @@ const root = new URL('./public/', import.meta.url)
 const types = {
   '/': 'text/html', '/style.css': 'text/css', '/mark.svg': 'image/svg+xml',
   '/schedules.js': 'text/javascript', '/payments.js': 'text/javascript', '/payments.css': 'text/css',
+  '/limits.js': 'text/javascript', '/budget-ui.js': 'text/javascript', '/limits.css': 'text/css',
   '/app.js': 'text/javascript', '/landscape.js': 'text/javascript',
   '/model.js': 'text/javascript', '/icons.js': 'text/javascript', '/demo.js': 'text/javascript'
 }
@@ -26,6 +28,24 @@ export function createApp(filename) {
   CREATE TABLE IF NOT EXISTS budgets (
     month TEXT PRIMARY KEY, cents INTEGER NOT NULL CHECK(cents > 0)
   ) STRICT;`)
+  db.exec(`CREATE TABLE IF NOT EXISTS category_limits (
+    month TEXT NOT NULL, category TEXT NOT NULL, cents INTEGER NOT NULL CHECK(cents > 0),
+    PRIMARY KEY(month, category)
+  ) STRICT;`)
+  const caps = db.prepare('SELECT month,category,cents FROM category_limits ORDER BY month,category')
+  const clearCaps = db.prepare('DELETE FROM category_limits WHERE month=?')
+  const insertCap = db.prepare('INSERT INTO category_limits(month,category,cents) VALUES (?,?,?)')
+  function saveCaps(key,values) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      clearCaps.run(key)
+      for (const [name,cents] of Object.entries(values)) insertCap.run(key,name,cents)
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
   const budgets = db.prepare('SELECT month, cents FROM budgets ORDER BY month')
   const saveBudget = db.prepare(`INSERT INTO budgets(month, cents) VALUES (?, ?)
     ON CONFLICT(month) DO UPDATE SET cents=excluded.cents`)
@@ -57,13 +77,15 @@ export function createApp(filename) {
         return res.end(content)
       }
       if (path === '/api/expenses' && method === 'GET') return send(200, list.all())
+      if (path === '/api/limits' && method === 'GET') return send(200,caps.all())
       if (path === '/api/budgets' && method === 'GET') return send(200, budgets.all())
       if (path === '/api/plans' && method === 'GET') return send(200,schedules.snapshot())
       const route = path.match(/^\/api\/plans(?:\/([1-9]\d{0,14})(\/pay)?)?$/)
       const planRequest = route && (route[1] && !route[2] ? ['PUT','DELETE'].includes(method) : method === 'POST')
       const period = path.match(/^\/api\/budgets\/((?:19|20)\d\d-(?:0[1-9]|1[0-2]))$/)?.[1]
       const match = path.match(/^\/api\/expenses\/(\d+)$/)
-      if (!planRequest && !((match || period) && ['PUT', 'DELETE'].includes(method)) && !(path === '/api/expenses' && method === 'POST'))
+      const capMonth = method === 'PUT' && path.match(/^\/api\/limits\/((?:19|20)\d\d-(?:0[1-9]|1[0-2]))$/)?.[1]
+      if (!capMonth && !planRequest && !((match || period) && ['PUT', 'DELETE'].includes(method)) && !(path === '/api/expenses' && method === 'POST'))
         return send(404, 'Ruta desconocida.')
       if (headers.origin !== 'http://' + host || headers['content-type'] !== 'application/json')
         return send(403, 'Solicitud no permitida.')
@@ -85,6 +107,12 @@ export function createApp(filename) {
         }
         let row
         try { row = JSON.parse(body) } catch { return send(400, 'JSON inválido.') }
+        if (capMonth) {
+          const error = validateCaps(row)
+          if (error) return send(400,error)
+          saveCaps(capMonth,row)
+          return send(200,caps.all())
+        }
         if (planRequest) return send(...schedules.transact(method,route,row))
         if (period) {
           const error = amountError(row?.cents)

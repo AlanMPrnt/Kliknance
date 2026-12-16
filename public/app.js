@@ -1,5 +1,6 @@
+import { budgetTools } from './budget-ui.js'
 import { paymentTools } from './payments.js'
-import { categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
+import { categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
 import { paint } from './landscape.js'
 import { icon } from './icons.js'
 import { example } from './demo.js'
@@ -100,7 +101,7 @@ function render() {
     return
   }
   $('#view').innerHTML = page() === 'calendario' ? calendar(data) : page() === 'categorias' ?
-    categoryPage(data) : overview(data)
+    planning.categoryPage(data) : overview(data)
   bindChart()
   if ($('#search')) {
     $('#search').addEventListener('input', e => {
@@ -261,29 +262,6 @@ function comparison(report) {
   </section>`
 }
 
-function budgetPanel(spent) {
-  const limit = budgets.get(month)
-  if (!limit) {
-    return `<section class="budget">
-      <h2>Presupuesto</h2>
-      <p>Elegí un límite para ver cuánto te queda por día.</p>
-      <button class="text" data-act="budget">${icon('target',18)} Definir límite mensual</button>
-    </section>`
-  }
-  const {balance, progress, perDay, days} = budgetStatus(limit, spent, month)
-  let message = 'El mes terminó'
-  if (balance < 0) message = 'Superaste el límite mensual'
-  else if (!balance) message = 'Alcanzaste el límite mensual'
-  else if (days) message = compact(perDay) + ' por día · ' + days + (days === 1 ? ' día restante' : ' días restantes')
-  return `<section class="budget ${balance < 0 ? 'over' : ''}">
-    <div class="heading"><h2>Presupuesto</h2>${buttons('budget','Editar presupuesto','edit')}</div>
-    <div class="balance"><strong>${compact(Math.abs(balance))}</strong> ${balance < 0 ? 'de exceso' : days ? 'disponibles' : 'sin gastar'}</div>
-    <div class="gauge" aria-hidden="true"><i style="width:${hidden ? 0 : Math.min(100, progress)}%"></i></div>
-    <div class="limit"><span>${hidden ? '' : progress.toLocaleString('es-AR',{maximumFractionDigits:1})+'% usado'}</span><span>Límite ${compact(limit)}</span></div>
-    <p>${message}</p>
-  </section>`
-}
-
 async function updateBudget(cents) {
   if (demo) {
     if (cents) budgets.set(month,cents)
@@ -381,10 +359,10 @@ function overview(data) {
         <div id="results">${results()}</div>
       </section>
     </div>
-    <div class="sideBudget">${budgetPanel(sum(data))}${payments.overview()}</div>
+    <div class="sideBudget">${planning.budgetPanel(data)}${payments.overview(budgets.has(month))}</div>
     ${data.length ? `<aside>
       <div class="heading"><h2>Por categoría</h2><a class="plain" title="Ver categorías" aria-label="Ver categorías" href="#categorias">${icon('arrow')}</a></div>
-      ${distribution(data)}
+      ${hidden ? '<p class="muted">Importes ocultos</p>' : distribution(data)}
     </aside>` : ''}
   </div>`
 }
@@ -428,16 +406,6 @@ function distribution(data) {
      </button>`).join('') : '<p class="muted">Acá vas a ver cómo se reparten tus gastos.</p>')
 }
 
-function categoryPage(data) {
-  const parts = breakdown(data), total = sum(data)
-  return `<div class="heading"><h2>Categorías</h2><span>${plural(data.length)}</span></div>
-    ${[...parts, ...categories.map((name,index) => ({name,index,total:0,count:0})).filter(c=>!parts.some(p=>p.name===c.name))]
-      .map(p => `<button class="category c${p.index}" data-act="${p.count ? 'category' : 'new'}" data-value="${p.name}">
-      ${tile(p.index)}<span class="concept"><strong>${p.name}</strong><small>${plural(p.count)}</small></span>
-      <span class="bar"><i style="width:${total ? p.total*100/total : 0}%"></i></span>
-      <b>${money(p.total)}</b>${icon(p.count ? 'next' : 'plus',18)}</button>`).join('')}`
-}
-
 function calendar(data) {
   const start = (new Date(month+'-01T12:00:00').getDay()+6)%7
   const pending = Object.groupBy(payments.ledger(month).pending,p=>p.due)
@@ -451,7 +419,7 @@ function calendar(data) {
     const total = sum(map[date] || [])
     const dues = pending[date]?.length
     html += `<button data-act="${dues ? 'dayView' : total ? 'day' : 'new'}" data-value="${date}" class="${date===dateKey() ? 'today' : ''}"
-      aria-label="${dayName(date)} · ${total ? money(total) : dues ? 'Sin gastos' : 'Nuevo gasto'}${dues?' · '+dues+' por pagar':''}" style="--heat:${total ? 6+total*24/max : 0}%">
+      aria-label="${dayName(date)} · ${total ? money(total) : dues ? 'Sin gastos' : 'Nuevo gasto'}${dues?' · '+dues+' por pagar':''}" style="--heat:${total && !hidden ? 6+total*24/max : 0}%">
       <span>${i}${dues ? '<i class="dueMark"></i>' : ''}</span>${total ? '<small>'+compact(total)+'</small>' : ''}</button>`
   }
   return html+'</div>' + (Object.keys(pending).length ? '<p class="dueKey"><i class="dueMark"></i> Pago pendiente · Elegí el día para ver el detalle.</p>' : '')
@@ -532,6 +500,7 @@ function expenseForm(row, preset='', copy=null) {
       <label>Medio de pago<select name="method">${options(methods,initial?.method || filters.method)}</select></label>
     </div>
     <label>Fecha<input type="date" name="date" required min="1900-01-01" max="2099-12-31" value="${row?.date || date}"></label>
+    <div class="impact" role="status"></div>
     ${row ? `<div class="rowTools">
       <button class="text" type="button" data-act="copy" data-value="${row.id}">${icon('copy',16)} Repetir gasto</button>
       <button class="danger" type="button" data-act="remove" data-value="${row.id}">${icon('trash',16)} Eliminar gasto</button>
@@ -549,6 +518,7 @@ function expenseForm(row, preset='', copy=null) {
       return true
     }
   })
+  planning.previewExpense(row?.id)
   if (copy) modal.querySelector('[name="amount"]').select()
 }
 
@@ -580,13 +550,23 @@ function downloadCSV(content, name) {
 
 const payments = paymentTools({
   api, demo, dialog, notice, render, esc, compact, fmt, options, tile, monthName, setMonth,
+  previewPayment:item=>planning.previewExpense(null,item),
   get month() { return month },
   get hidden() { return hidden },
   get rows() { return rows },
   set rows(value) { rows = value }
 })
 
+const planning = budgetTools({
+  api, demo, dialog, notice, render, compact, fmt, tile, monthName, buttons, esc, payments, page,
+  get month() { return month },
+  get budgets() { return budgets },
+  get rows() { return rows },
+  get hidden() { return hidden }
+})
+
 const actions = {
+  caps:planning.capForm,
   ...payments.actions,
   reveal:()=>$('#privacy').click(),
   aligned:()=>{ fullMonths = false; render() },
@@ -627,6 +607,7 @@ const actions = {
       fields.amount.value = fmt.format(item.cents/100)
       fields.amount.dataset.suggested = fields.amount.value
     }
+    fields.amount.dispatchEvent(new Event('input',{bubbles:true}))
     fields.amount.focus()
     fields.amount.select()
   },
@@ -704,7 +685,7 @@ try {
     const limits = await api('GET','',undefined,'budgets')
     budgets = new Map(limits.map(b=>[b.month,b.cents]))
   }
-  await payments.load()
+  await Promise.all([payments.load(),planning.load()])
   $('main').hidden = false
   render()
 } catch (error) {
