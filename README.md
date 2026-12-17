@@ -57,7 +57,26 @@ Open **Comparar** or [try the demo with four months of expenses](http://127.0.0.
 
 The server only listens on `127.0.0.1:4317`. This is a single-user app with no login or encryption. Use it on a trusted computer. Do not expose it through a public proxy. Avoid concurrent edits in multiple tabs.
 
-The database is created at `data/kliknance.sqlite` on first start. Stop the server and copy this file somewhere private to back it up. To restore, stop the server, save a copy of the current file and replace it with the backup. Keep the database and exported CSV files out of version control. Moving to a fresh clone does not transfer your data.
+The database is created at `data/kliknance.sqlite` on first start. Keep the database, backups and exported CSV files out of version control. Moving to a fresh clone does not transfer your data.
+
+### Back up local data
+
+Double-click **Respaldo.cmd** on Windows or run the following command from the project folder with Node.js 24. Kliknance can stay open.
+
+```sh
+node backup.js
+```
+
+The command prints the path to a verified `kliknance.sqlite` file. Each run creates a separate folder with a UTC timestamp under `Kliknance-respaldos` in your home directory. To choose another destination, run `node backup.js "/path/to/private folder"`. Use a private folder outside the repository. Copies are unencrypted and remain until you remove them. Keep a copy on another device to protect against disk failure.
+
+The snapshot includes committed data across all months, including expenses, budgets, plans and payment links. It excludes unsaved forms, browser preferences and demo data. SQLite integrity and foreign key checks run before the file receives its final name.
+
+### Restore a backup
+
+1. Stop Kliknance and close any other connection to the database.
+2. Move the current `data` directory to a private location outside the repository so you can recover it later. Keep any SQLite sidecar files with it.
+3. Create a fresh `data` directory in the project and copy the verified file into it as `data/kliknance.sqlite`. Keep the original backup.
+4. Restart Kliknance and check your latest expenses and payments. Restoring replaces the active data set with the snapshot.
 
 ## Development
 
