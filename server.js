@@ -32,8 +32,16 @@ export function createApp(filename) {
   const removeBudget = db.prepare('DELETE FROM budgets WHERE month=?')
   const list = db.prepare('SELECT * FROM expenses ORDER BY date DESC, id DESC')
   const add = db.prepare('INSERT INTO expenses (date,title,cents,category,method) VALUES (?,?,?,?,?)')
-  const edit = db.prepare('UPDATE expenses SET date=?,title=?,cents=?,category=?,method=? WHERE id=?')
-  const remove = db.prepare('DELETE FROM expenses WHERE id=?')
+  // Compare the original fields in the write itself. A separate read would race another writer.
+  // Older clients don't send a snapshot, so they retain the original ID-only behavior.
+  const update = 'UPDATE expenses SET date=?,title=?,cents=?,category=?,method=? WHERE id=?'
+  const remove = 'DELETE FROM expenses WHERE id=?'
+  const unchanged = ' AND (date,title,cents,category,method)=(?,?,?,?,?)'
+  const editById = db.prepare(update)
+  const deleteById = db.prepare(remove)
+  const editIfUnchanged = db.prepare(update + unchanged)
+  const deleteIfUnchanged = db.prepare(remove + unchanged)
+  const exists = db.prepare('SELECT 1 FROM expenses WHERE id=?')
   const schedules = planStore(db,list,add)
   const server = createServer(async (req, res) => {
     const host = '127.0.0.1:' + server.address().port
@@ -68,23 +76,33 @@ export function createApp(filename) {
       if (headers.origin !== 'http://' + host || headers['content-type'] !== 'application/json')
         return send(403, 'Solicitud no permitida.')
       const id = match ? Number(match[1]) : null
+      if (method === 'DELETE' && planRequest) return send(...schedules.transact(method,route))
+      if (method === 'DELETE' && period) {
+        removeBudget.run(period)
+        return send(200, budgets.all())
+      }
+
+      let body = ''
+      req.setEncoding('utf8')
+      for await (const part of req) {
+        body += part
+        if (body.length > 4096) return send(413, 'El registro es demasiado largo.')
+      }
+      let row
+      if (body || method !== 'DELETE') {
+        try { row = JSON.parse(body) } catch { return send(400, 'JSON inválido.') }
+      }
+      const original = match ? row?.original : undefined
+      const guarded = original !== undefined || (method === 'DELETE' && body.length > 0)
+      if (guarded && (original?.id !== id || validate(original)))
+        return send(400,'Revisá los datos originales del gasto.')
+      const target = guarded
+        ? [id,original.date,original.title,original.cents,original.category,original.method]
+        : [id]
       let result
       if (method === 'DELETE') {
-        if (planRequest) return send(...schedules.transact(method,route))
-        if (period) {
-          removeBudget.run(period)
-          return send(200, budgets.all())
-        }
-        result = remove.run(id)
+        result = (guarded ? deleteIfUnchanged : deleteById).run(...target)
       } else {
-        let body = ''
-        req.setEncoding('utf8')
-        for await (const part of req) {
-          body += part
-          if (body.length > 4096) return send(413, 'El registro es demasiado largo.')
-        }
-        let row
-        try { row = JSON.parse(body) } catch { return send(400, 'JSON inválido.') }
         if (planRequest) return send(...schedules.transact(method,route,row))
         if (period) {
           const error = amountError(row?.cents)
@@ -100,8 +118,11 @@ export function createApp(filename) {
           if (fixed && row.cents !== fixed) return send(400,'El importe de una cuota es fijo.')
         }
         const values = [row.date, row.title.trim(), row.cents, row.category, row.method]
-        result = match ? edit.run(...values, id) : add.run(...values)
+        const edit = guarded ? editIfUnchanged : editById
+        result = match ? edit.run(...values, ...target) : add.run(...values)
       }
+      if (!result.changes && original && exists.get(id))
+        return send(409, 'Este gasto cambió en otra pestaña. No se aplicaron tus cambios. Recargá la página y revisalo.')
       if (!result.changes) return send(404, 'El gasto ya no existe. Actualizá la página.')
       send(200, list.all())
     } catch {

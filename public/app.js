@@ -492,13 +492,15 @@ async function api(method='GET', id='', row, collection='expenses') {
   return result
 }
 
-async function change(method, id, row) {
+async function change(method, original, row) {
+  const id = original?.id
   if (demo) {
     rows = rows.filter(r=>r.id !== id)
     if (row) rows.push({...row,id:id || Math.max(0,...rows.map(r=>r.id))+1})
     rows.sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id)
   } else {
-    rows = await api(method,id,row)
+    // Use the snapshot the user saw, even if another tab has since saved changes.
+    rows = await api(method,id,original ? {...row,original} : row)
   }
   if (method === 'DELETE') payments.markDeleted(id)
   const targetMonth = row ? row.date.slice(0,7) : month
@@ -541,7 +543,7 @@ function expenseForm(row, preset='', copy=null) {
     const error = validate(item)
     if (error) throw new Error(error)
     if (row && payments.linked(row.id) && item.date > dateKey()) throw new Error('La fecha de pago no puede ser futura.')
-    await change(row ? 'PUT' : 'POST',row?.id,item)
+    await change(row ? 'PUT' : 'POST',row,item)
     if (form.again) {
       expenseForm(null,item.date)
       modal.querySelector('[name="again"]').checked = true
@@ -634,7 +636,7 @@ const actions = {
   remove:id=>{
     const row = rows.find(r=>r.id === Number(id))
     dialog('¿Eliminar gasto?', '<p>'+esc(row.title)+' · '+money(row.cents)+'</p><p>'+(payments.linked(row.id) ? 'El vencimiento volverá a estar pendiente.' : 'Esta acción no se puede deshacer.')+'</p>',
-      'Eliminar',()=>change('DELETE',row.id))
+      'Eliminar',()=>change('DELETE',row))
   },
   close:()=>modal.close(),
   day:date=>drill('date',date),
