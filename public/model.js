@@ -6,7 +6,13 @@ export const methods = ['Débito', 'Crédito', 'Efectivo', 'Transferencia', 'Bil
 
 export function parseAmount(value) {
   // Accept Argentine grouping and decimal commas, plus an ungrouped decimal point.
-  const raw = value.trim()
+  if (typeof value !== 'string') return NaN
+  const text = value.trim()
+  if (text.length > 64) return NaN
+  // Strip one peso marker at the edges only. Never discard arbitrary non-digits.
+  const raw = /^(?:\$|ARS)/i.test(text)
+    ? text.replace(/^(?:\$|ARS)[ \u00a0\u202f]*/i,'')
+    : text.replace(/[ \u00a0\u202f]*ARS$/i,'')
   const grouped = /^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(raw)
   const basic = grouped ? raw.replaceAll('.', '') : raw
   if (!/^\d+([.,]\d{1,2})?$/.test(basic)) return NaN
@@ -17,6 +23,23 @@ export function parseAmount(value) {
 export function amountError(cents) {
   return Number.isSafeInteger(cents) && cents > 0 && cents <= 99999999999
     ? '' : 'Ingresá un monto entre $ 0,01 y $ 999.999.999,99.'
+}
+
+// Parse before the browser can remove line breaks or truncate digits to maxlength.
+export function amountPaste(text, {value,selectionStart:start,selectionEnd:end,maxLength}) {
+  const fragment = text.trim()
+  if (!fragment || fragment.length > 64) return null
+  const full = start===0 && end===value.length
+  const candidate = value.slice(0,start) + fragment + value.slice(end)
+  const cents = parseAmount(candidate)
+  if (amountError(cents)) return null
+  // Preserve partial edits, including the caret position, without joining currency labels.
+  if (!full && /[^0-9.,]/.test(fragment)) return null
+  const replacement = full
+    ? (cents/100).toLocaleString('es-AR',{minimumFractionDigits:2, maximumFractionDigits:2})
+    : fragment
+  if (maxLength >= 0 && value.length - (end-start) + replacement.length > maxLength) return null
+  return replacement
 }
 
 export function validate(row) {

@@ -1,5 +1,5 @@
 import { paymentTools } from './payments.js'
-import { categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
+import { categories, methods, parseAmount, amountPaste, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
 import { paint } from './landscape.js'
 import { icon } from './icons.js'
 import { example } from './demo.js'
@@ -693,6 +693,25 @@ document.addEventListener('keydown',e=>{
   }
 })
 window.addEventListener('hashchange',()=>{ filters=emptyFilters(); search=false; render() })
+const pasteWarning = 'No se pegó el importe. Copiá un solo monto en pesos, por ejemplo $ 1.234,56.'
+modal.addEventListener('paste',e=>{
+  const input = e.target
+  if (!input.matches('input[inputmode="decimal"]') || input.readOnly || input.disabled) return
+  const text = e.clipboardData?.getData('text/plain')
+  if (!text) return
+  e.preventDefault()
+  const replacement = amountPaste(text,input)
+  if (replacement === null) {
+    $('#warning').textContent = pasteWarning
+    return
+  }
+  input.setRangeText(replacement,input.selectionStart,input.selectionEnd,'end')
+  input.dispatchEvent(new Event('input',{bubbles:true}))
+})
+modal.addEventListener('input',e=>{
+  if (e.target.matches('input[inputmode="decimal"]') && $('#warning').textContent===pasteWarning)
+    $('#warning').textContent = ''
+})
 modal.addEventListener('cancel',e=>{ if(busy) e.preventDefault() })
 new ResizeObserver(()=>paint(canvas,dark)).observe(canvas)
 theme()

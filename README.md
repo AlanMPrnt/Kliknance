@@ -18,7 +18,7 @@ Try the [interactive example](http://127.0.0.1:4317/?demo) while the server is r
 
 ## Using the tracker
 
-- Enter a positive amount in ARS, a description, a category, a payment method and a date. Both `1.234,56` and `1234.56` work. A single dot before three digits is a thousands separator.
+- Enter a positive amount in ARS, a description, a category, a payment method and a date. Both `1.234,56` and `1234.56` work. A single dot before three digits is a thousands separator. Paste a peso amount such as `$ 1.234,56`, `ARS 1234.56` or `1.234,56 ARS` into an empty amount field or select the full amount first. If the paste is rejected, the previous value stays in place.
 - Select a row to edit or delete it. Use the arrows or the month name to change periods.
 - The summary always shows the full month. The daily average divides the total by elapsed calendar days for the current month and by the month length otherwise.
 - Choose a day or category to narrow the list. Search ignores accents and capitalization. CSV exports include the visible results with full amounts, even when display privacy is enabled.
