@@ -96,7 +96,24 @@ export function recentExpenses(rows, count = 3) {
   return recent
 }
 
-export function csv(rows) {
+export function csv(rows, format='detail', hidden=false) {
+  if (hidden && format !== 'counts')
+    throw new Error('Los importes están ocultos. Elegí solo cantidades o volvé a mostrar los importes.')
+  if (format === 'counts' || format === 'summary') {
+    const totals = format === 'summary'
+    const lines = [totals ? 'Categoría;Cantidad de gastos;Total ARS' : 'Categoría;Cantidad de gastos']
+    // Use a fixed category order so a private export never reveals the spending ranking.
+    for (const category of categories) {
+      const items = rows.filter(r=>r.category===category)
+      if (!items.length) continue
+      const line = [category,items.length]
+      if (totals) line.push((sum(items)/100).toFixed(2).replace('.',','))
+      lines.push(line.join(';'))
+    }
+    return '\uFEFF' + lines.join('\r\n')
+  }
+  if (format !== 'detail') throw new Error('Elegí qué datos querés exportar.')
+
   const field = x => '"' + String(x).replaceAll('"', '""') + '"'
   const lines = rows.map(r => [
     r.date, /^[\s]*[=+@-]/.test(r.title) ? "'" + r.title : r.title,
