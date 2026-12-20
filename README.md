@@ -21,8 +21,16 @@ Try the [interactive example](http://127.0.0.1:4317/?demo) while the server is r
 - Enter a positive amount in ARS, a description, a category, a payment method and a date. Both `1.234,56` and `1234.56` work. A single dot before three digits is a thousands separator.
 - Select a row to edit or delete it. Use the arrows or the month name to change periods.
 - The summary always shows the full month. The daily average divides the total by elapsed calendar days for the current month and by the month length otherwise.
-- Choose a day or category to narrow the list. Search ignores accents and capitalization. CSV exports include the visible results with full amounts, even when display privacy is enabled.
+- Choose a day or category to narrow the list. Search ignores accents and capitalization. CSV exports use the visible results.
 - The sun and moon switch themes. The eye masks amounts on the overview. Display preferences stay in browser storage.
+
+### Exporting expenses
+
+Choose **Exportar a CSV** in **Movimientos** and review the month and number of matching expenses before downloading.
+
+- **Resumen por categoría** includes counts and totals in ARS. This is the default when amounts are visible. A total for a category with one expense reveals that expense’s amount.
+- **Detalle de cada gasto** includes dates, descriptions, categories, payment methods and individual amounts.
+- **Solo cantidades** includes category names and counts in a fixed order. This is the only option while amounts are hidden. Category names and counts can still be sensitive.
 
 ## Monthly spending tools
 

@@ -358,3 +358,8 @@ aside .heading {padding-top:21px;border-top:1px solid var(--line)}
   .changes .tile svg {width:17px}
   .paired {padding:14px}
 }
+
+.exportChoice {display:flex;gap:12px;align-items:flex-start;cursor:pointer;margin:0;padding:13px 10px;border-radius:10px}
+.exportChoice:hover,.exportChoice:has(:checked) {background:var(--hover)}
+.exportChoice input {flex:none;width:17px;height:17px;accent-color:var(--link);margin:2px 0 0;padding:0}
+.exportChoice small {display:block;margin-top:3px;font-weight:400;font-size:13px;color:var(--soft);line-height:1.45}

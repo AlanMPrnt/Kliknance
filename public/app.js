@@ -570,6 +570,34 @@ function chooseMonth(year) {
     <button type="button" class="text" data-act="selectMonth" data-value="${currentMonth()}">Ir al mes actual</button>`)
 }
 
+function exportExpenses() {
+  const data = matches()
+  if (!data.length) return notice('No hay gastos para exportar')
+  const period = month
+  const filtered = Object.values(filters).some(Boolean)
+  const privateView = hidden || localStorage.hideAmounts === 'yes'
+  const choice = (value,title,description,selected=false) => `
+    <label class="exportChoice">
+      <input type="radio" name="format" value="${value}" required ${selected?'checked autofocus':''}>
+      <span>${title}<small>${description}</small></span>
+    </label>`
+  const options = privateView ? '' :
+    choice('summary','Resumen por categoría','Cantidad de gastos y total en pesos por categoría.',true) +
+    choice('detail','Detalle de cada gasto','Fecha, concepto, categoría, medio de pago e importe.')
+  dialog('Exportar a CSV',`
+    <p class="formNote">${monthName(period)} · ${plural(data.length)}${filtered?' · Con filtros':''}</p>
+    ${privateView?'<p class="formNote">Los importes están ocultos. Para incluirlos, cerrá esta ventana y volvé a mostrarlos desde el resumen.</p>':''}
+    <div role="radiogroup" aria-label="Contenido del archivo">
+      ${options}
+      ${choice('counts','Solo cantidades','Categorías y cantidad de gastos, sin importes ni conceptos.',privateView)}
+    </div>`, 'Descargar CSV', ({format})=>{
+      if (!format) throw new Error('Elegí qué datos querés exportar.')
+      const content = csv(data,format,privateView || hidden || localStorage.hideAmounts === 'yes')
+      const suffix = format==='counts' ? '-cantidades' : format==='summary' ? '-resumen' : ''
+      downloadCSV(content,period+suffix)
+    })
+}
+
 function downloadCSV(content, name) {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([content],{type:'text/csv;charset=utf-8'}))
@@ -599,7 +627,8 @@ const actions = {
   },
   reportCSV:()=>{
     const report = getReport()
-    if (report?.ready && !hidden) downloadCSV(comparisonCSV(report),month+'-vs-'+reference)
+    if (hidden || localStorage.hideAmounts === 'yes') return notice('Mostrá los importes para exportar la comparación.')
+    if (report?.ready) downloadCSV(comparisonCSV(report),month+'-vs-'+reference)
   },
   budget:budgetForm,
   previousLimit:()=>{
@@ -655,11 +684,7 @@ const actions = {
     render()
   }),
   resetFilters:()=>{ modal.close(); actions.clear() },
-  export:()=>{
-    const data = matches()
-    if (!data.length) return notice('No hay gastos para exportar')
-    downloadCSV(csv(data),month)
-  }
+  export:exportExpenses
 }
 
 document.querySelectorAll('[data-icon]').forEach(i=>i.innerHTML=icon(i.dataset.icon))
