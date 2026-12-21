@@ -1,5 +1,5 @@
 import { dateKey, shiftMonth, daysIn, categories, methods, parseAmount, validate, sum } from './model.js'
-import { monthlyPayments, occurrence, kinds, validatePlan } from './schedules.js'
+import { priorPending, monthlyPayments, occurrence, kinds, validatePlan } from './schedules.js'
 import { icon } from './icons.js'
 
 const shortDate = s => s.split('-').reverse().join('/')
@@ -239,11 +239,27 @@ export function paymentTools(ctx) {
     </aside>`
   }
 
+  function priorSummary() {
+    const groups = priorPending({plans,links,expenses:ctx.rows},ctx.month)
+    if (!groups.length) return ''
+    const count = groups.reduce((n,g)=>n+g.count,0)
+    const label = n => n===1 ? '1 pago pendiente' : n+' pagos pendientes'
+    return `<details class="priorPayments">
+      <summary class="priorMonth">${icon('calendar',17)}
+        <span>${label(count)} de meses anteriores</span>
+        <b>${compact(sum(groups))}</b>${icon('next',15)}
+      </summary>
+      <div class="priorList">
+        ${groups.map(g=>`<button class="priorMonth" data-act="dueMonth" data-value="${g.key}">
+          <span>${monthName(g.key)} · ${label(g.count)}</span>
+          <b>${compact(g.cents)}</b>${icon('next',15)}
+        </button>`).join('')}
+      </div>
+    </details>`
+  }
+
   function view() {
     const {pending,paidItems,outstanding,paid} = ledger(ctx.month)
-    const oldest = plans.map(firstUnpaid).filter(Boolean).map(p=>p.due.slice(0,7)).sort()[0]
-    const prompt = oldest && oldest < ctx.month && !managing ?
-      `<button class="priorMonth" data-act="dueMonth" data-value="${oldest}">${icon('calendar',17)} Hay pagos pendientes en ${monthName(oldest).toLowerCase()} ${icon('arrow',15)}</button>` : ''
     const head = `<div class="heading paymentHead"><h2>Pagos</h2>
       <button class="primary" data-act="plan">${icon('plus',18)} Programar pago</button></div>`
     if (!plans.length) return head+`<section class="empty planEmpty">${icon('calendar',34)}
@@ -257,7 +273,7 @@ export function paymentTools(ctx) {
           <button data-act="manage" aria-pressed="${managing}">Mis planes · ${plans.length}</button>
         </div>
         ${managing ? '<p class="planHint">Elegí un plan para editarlo o su fecha para ver el primer pago pendiente.</p>'+plans.map(planRow).join('') :
-          prompt+`<h3 class="dueHead">Pendientes · ${pending.length}<b>${compact(outstanding)}</b></h3>
+          priorSummary()+`<h3 class="dueHead">Pendientes · ${pending.length}<b>${compact(outstanding)}</b></h3>
           ${pending.map(paymentRow).join('') || '<p class="planHint">No quedan vencimientos pendientes este mes.</p>'}
           ${paidItems.length ? '<h3 class="dueHead">Pagados · '+paidItems.length+'<b>'+compact(paid)+'</b></h3>'+paidItems.map(paymentRow).join('') : ''}`}
       </div>

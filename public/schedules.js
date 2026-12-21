@@ -44,3 +44,22 @@ export function monthlyPayments(state, month) {
   const paidItems = items.filter(p=>p.expense)
   return { items, pending, paidItems, outstanding:sum(pending), paid:sum(paidItems.map(p=>p.expense)) }
 }
+
+// Group by due month, even when the linked expense was posted in another month.
+export function priorPending({plans,links,expenses}, before) {
+  const posted = new Set(expenses.map(e=>e.id))
+  const paid = new Set(links.filter(l=>posted.has(l.expenseId)).map(l=>l.planId+':'+l.month))
+  const months = new Map()
+  for (const plan of plans) {
+    for (let key = plan.date.slice(0,7); key < before; key = shiftMonth(key,plan.interval)) {
+      const item = occurrence(plan,key)
+      if (!item) break
+      if (paid.has(plan.id+':'+key)) continue
+      const group = months.get(key) ?? {key,count:0,cents:0}
+      group.count++
+      group.cents += item.cents
+      months.set(key,group)
+    }
+  }
+  return [...months.values()].sort((a,b)=>a.key.localeCompare(b.key))
+}
