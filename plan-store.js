@@ -1,4 +1,4 @@
-import { validatePlan, occurrence, lockedChange } from './public/schedules.js'
+import { matchesPayment, validatePlan, occurrence, lockedChange } from './public/schedules.js'
 import { dateKey, validate } from './public/model.js'
 
 export function planStore(db, list, add) {
@@ -22,6 +22,8 @@ export function planStore(db, list, add) {
   const create = db.prepare('INSERT INTO plans (kind,date,title,cents,category,method,interval,count) VALUES (?,?,?,?,?,?,?,?)')
   const update = db.prepare('UPDATE plans SET kind=?,date=?,title=?,cents=?,category=?,method=?,interval=?,count=? WHERE id=?')
   const remove = db.prepare('DELETE FROM plans WHERE id=?')
+  const payment = db.prepare('SELECT 1 FROM payments WHERE expenseId=?')
+  const findExpense = db.prepare('SELECT * FROM expenses WHERE id=?')
   const link = db.prepare('INSERT INTO payments(planId,month,expenseId) VALUES (?,?,?)')
   function snapshot() {
     return {plans:plans.all(),links:links.all(),expenses:list.all()}
@@ -36,6 +38,17 @@ export function planStore(db, list, add) {
       const item = occurrence(plan,body?.month)
       if (!item) return [400,'No hay un vencimiento para ese mes.']
       if (paid.get(id,body.month)) return [409,'Ya se registró este pago. Actualizá la página.']
+      if (Object.hasOwn(body,'existing')) {
+        const {existing,originalPlan} = body
+        if (!Number.isSafeInteger(existing?.id) || !originalPlan) return [400,'Elegí un gasto para vincular.']
+        const saved = findExpense.get(existing.id)
+        const unchanged = (row,original) => row && Object.keys(row).every(key=>row[key]===original[key])
+        if (!unchanged(saved,existing) || !unchanged(plan,originalPlan) || payment.get(existing.id))
+          return [409,'El gasto o el plan cambió. Recargá la página y revisá el pago.']
+        if (!matchesPayment(item,saved)) return [400,'Revisá el monto, la categoría y la fecha del gasto.']
+        link.run(id,body.month,saved.id)
+        return [200,snapshot()]
+      }
       const expense = {title:plan.title,category:plan.category,method:body.method,date:body.date,cents:body.cents}
       const error = validate(expense)
       if (error) return [400,error]
@@ -65,7 +78,6 @@ export function planStore(db, list, add) {
       throw err
     }
   }
-  const payment = db.prepare('SELECT 1 FROM payments WHERE expenseId=?')
   const fixed = db.prepare(`SELECT e.cents FROM payments p JOIN expenses e ON e.id=p.expenseId
     JOIN plans s ON s.id=p.planId WHERE p.expenseId=? AND s.count>0`)
   return { snapshot, transact, linked:id=>payment.get(id), fixedAmount:id=>fixed.get(id)?.cents }
