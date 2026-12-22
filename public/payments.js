@@ -1,5 +1,5 @@
 import { dateKey, shiftMonth, daysIn, categories, methods, parseAmount, validate, sum } from './model.js'
-import { monthlyPayments, occurrence, kinds, validatePlan } from './schedules.js'
+import { monthlyPayments, occurrence, kinds, validatePlan, matchesPayment } from './schedules.js'
 import { icon } from './icons.js'
 
 const shortDate = s => s.split('-').reverse().join('/')
@@ -150,6 +150,37 @@ export function paymentTools(ctx) {
     preview()
   }
 
+  function candidates(item) {
+    const used = new Set(links.map(l=>l.expenseId))
+    const today = dateKey()
+    return ctx.rows.filter(row=>!used.has(row.id) && matchesPayment(item,row,today))
+  }
+
+  function linkForm(id) {
+    const key = ctx.month
+    const item = ledger(key).pending.find(p=>p.plan.id===Number(id))
+    if (!item) return notice('Este vencimiento ya no está pendiente')
+    const {plan,due,cents} = item
+    const choices = candidates(item)
+    dialog('Vincular gasto',`
+      <p class="payTitle">${esc(plan.title)} · ${compact(cents)}</p>
+      <p class="planHint">${detail(item)} · Vence el ${shortDate(due)}. Elegí un gasto de ${plan.category} del mismo monto, hasta 31 días antes o después del vencimiento.</p>
+      ${choices.map((row,i)=>`<label class="linkChoice">
+        <input type="radio" name="expenseId" value="${row.id}" required ${i===0?'autofocus':''}>
+        <span>${esc(row.title)}<small>${shortDate(row.date)} · ${row.method}</small></span>
+      </label>`).join('')}
+      <p class="planHint">El pago quedará registrado con la fecha y el medio del gasto original. No se sumará otro gasto.</p>
+      <button type="button" class="text" data-act="pay" data-value="${plan.id}">Volver a registrar pago</button>
+    `,'Vincular',async form=>{
+      const existing = choices.find(row=>row.id===Number(form.expenseId))
+      if (!existing) throw new Error('Elegí un gasto para vincular.')
+      if (demo) links.push({planId:plan.id,month:key,expenseId:existing.id})
+      else record(await api('POST',plan.id+'/pay',{month:key,existing,originalPlan:plan},'plans'))
+      render()
+      notice('Gasto vinculado al pago')
+    })
+  }
+
   function payForm(id) {
     const key = ctx.month
     const item = ledger(key).pending.find(p=>p.plan.id===Number(id))
@@ -159,6 +190,7 @@ export function paymentTools(ctx) {
     dialog('Registrar pago',`
       <p class="payTitle">${esc(plan.title)}</p>
       <p class="planHint">${detail(item)} · Vence el ${shortDate(due)}</p>
+      ${candidates(item).length ? `<button type="button" class="text" data-act="linkExpense" data-value="${plan.id}">¿Ya lo cargaste? Vincular gasto existente</button>` : ''}
       <label>Monto pagado (ARS)<div class="amount"><span>$</span>
         <input name="amount" aria-label="Monto pagado" inputmode="decimal" required maxlength="18" value="${fmt.format(cents/100)}" ${plan.count?'readonly':''}>
       </div></label>
@@ -280,7 +312,7 @@ export function paymentTools(ctx) {
     fixed:id=>!!find(links.find(l=>l.expenseId===id)?.planId)?.count,
     load, markDeleted, ledger, view, overview, linked:id=>links.some(l=>l.expenseId===id),
     actions: {
-      plan:planForm, pay:payForm, removePlan, dayView,
+      plan:planForm, pay:payForm, linkExpense:linkForm, removePlan, dayView,
       manage:()=>{ managing = true; render() },
       dues:()=>{ managing = false; render() },
       dueMonth:key=>{ managing = false; setMonth(key) }

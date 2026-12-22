@@ -1,4 +1,4 @@
-import { validate, daysIn, shiftMonth, sum } from './model.js'
+import { dateKey, validate, daysIn, shiftMonth, sum } from './model.js'
 
 export const kinds = { recurring:'Gasto fijo', subscription:'Suscripción', installments:'Compra en cuotas' }
 
@@ -32,6 +32,11 @@ export function occurrence(plan,month) {
   // Spread spare cents over the first payments without rounding the total.
   const cents = plan.count ? Math.floor(plan.cents/plan.count) + Number(n <= plan.cents % plan.count) : plan.cents
   return { plan, due, cents, n }
+}
+
+export function matchesPayment(item,expense,today=dateKey()) {
+  return expense.cents === item.cents && expense.category === item.plan.category &&
+    expense.date <= today && Math.abs(Date.parse(expense.date)-Date.parse(item.due)) <= 31*86400000
 }
 
 export function monthlyPayments(state, month) {
