@@ -24,10 +24,12 @@ const money = cents => hidden ? '•••••' : '$ ' + fmt.format(cents/100)
 const compact = cents => money(cents).replace(/,00$/, '')
 const page = () => ['calendario','categorias','comparar','pagos'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'resumen'
 const entries = () => rows.filter(r => r.date.startsWith(month))
-const visible = r => (!filters.category || r.category === filters.category)
-  && (!filters.method || r.method === filters.method) && (!filters.date || r.date === filters.date)
-  && normalize(r.title).includes(normalize(filters.q.trim()))
-const matches = () => entries().filter(visible)
+function matching({category,method,date,q}) {
+  const query = normalize(q.trim())
+  return r => (!category || r.category === category) && (!method || r.method === method)
+    && (!date || r.date === date) && (!query || normalize(r.title).includes(query))
+}
+const matches = () => entries().filter(matching(filters))
 const lastDay = () => daysIn(month)
 const monthName = (key = month) => allMonths[Number(key.slice(5))-1] + ' ' + key.slice(0,4)
 const plural = n => n === 1 ? '1 gasto' : n + ' gastos'
@@ -55,15 +57,15 @@ function theme() {
   $('#theme').setAttribute('aria-label', $('#theme').title)
   paint(canvas, dark)
 }
-function setMonth(value) {
+function setMonth(value, nextFilters = emptyFilters()) {
   if (value < '1900-01' || value > '2099-12') return
   if (value !== month) {
     reference = undefined
     fullMonths = false
   }
   month = value
-  filters = emptyFilters()
-  search = false
+  filters = nextFilters
+  search = Boolean(filters.q)
   render()
 }
 function render() {
@@ -389,10 +391,28 @@ function overview(data) {
   </div>`
 }
 
+function otherMonths() {
+  const {q,category,method,date} = filters
+  const include = matching({q,category,method})
+  const found = rows.filter(r=>!r.date.startsWith(month) && include(r))
+  const groups = Object.groupBy(found,r=>r.date.slice(0,7))
+  const terms = ['“'+q.trim()+'”',category,method].filter(Boolean).join(' · ')
+  dialog('Otros meses',`
+    <p class="muted">${esc(terms)}${date ? ' · Se busca en todos los días.' : ''}</p>
+    ${Object.keys(groups).sort().reverse().map(key=>`
+      <button type="button" class="entry" data-act="openMatches" data-value="${key}">
+        <span class="concept"><strong>${monthName(key)}</strong><small>${plural(groups[key].length)}</small></span>
+        <b>${money(sum(groups[key]))}</b>${icon('next',18)}
+      </button>`).join('') || '<p>No hay coincidencias en otros meses.</p>'}
+    <button type="button" class="text" data-act="close">Volver a la búsqueda</button>`)
+}
+
 function results() {
   const filtered = matches()
+  const historyButton = filters.q.trim()
+    ? '<button type="button" class="text" data-act="otherMonths">Buscar en otros meses</button>' : ''
   if (!filtered.length) {
-    if (Object.values(filters).some(Boolean)) return `<div class="empty">No hay gastos con esos filtros.<button class="text" data-act="clear">Limpiar filtros</button></div>`
+    if (Object.values(filters).some(Boolean)) return `<div class="empty">No hay gastos con esos filtros este mes.${historyButton}<button class="text" data-act="clear">Limpiar filtros</button></div>`
     return `<div class="empty">
       <span class="ticket">${icon('receipt',32)}</span>
       <h3>${rows.length ? 'Este mes todavía no tiene gastos' : 'Todavía no registraste gastos'}</h3>
@@ -401,7 +421,7 @@ function results() {
     </div>`
   }
   const header = Object.values(filters).some(Boolean)
-    ? `<div class="subtotal">${plural(filtered.length)} · ${money(sum(filtered))}</div>` : ''
+    ? `<div class="subtotal"><span>${plural(filtered.length)} · ${money(sum(filtered))}</span>${historyButton}</div>` : ''
   return header + Object.entries(Object.groupBy(filtered, row => row.date)).map(([date, items]) =>
     `<section class="day"><h3>${dayName(date)} ${items.length > 1 ? '<span>'+compact(sum(items))+'</span>' : ''}</h3>
       ${items.map(r => `<button class="entry" data-act="edit" data-value="${r.id}">
@@ -502,6 +522,7 @@ async function change(method, id, row) {
   }
   if (method === 'DELETE') payments.markDeleted(id)
   const targetMonth = row ? row.date.slice(0,7) : month
+  const visible = matching(filters)
   if ((page() === 'comparar' && (targetMonth === reference || targetMonth === month)) || (id && page() === 'pagos')) render()
   else if (targetMonth !== month || (row && !visible(row))) setMonth(targetMonth)
   else render()
@@ -639,6 +660,12 @@ const actions = {
   close:()=>modal.close(),
   day:date=>drill('date',date),
   category:name=>drill('category',name),
+  otherMonths,
+  openMatches:key=>{
+    modal.close()
+    setMonth(key,{...filters,date:''})
+    $('#search').focus()
+  },
   search:()=>{
     search = !search
     filters.q = ''
