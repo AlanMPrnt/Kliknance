@@ -457,6 +457,38 @@ function calendar(data) {
   return html+'</div>' + (Object.keys(pending).length ? '<p class="dueKey"><i class="dueMark"></i> Pago pendiente · Elegí el día para ver el detalle.</p>' : '')
 }
 
+// Keep the original controls in place so canceling a discard preserves the draft.
+let draft = []
+function hasChanges() {
+  return modal.open && draft.some(([field,initial])=>field.value !== initial)
+}
+
+function warnBeforeUnload(event) {
+  if (!hasChanges()) return
+  event.preventDefault()
+  event.returnValue = true
+}
+
+function protectDraft(form) {
+  if (draft.length) window.removeEventListener('beforeunload',warnBeforeUnload)
+  draft = []
+  const fields = form ? [...form.querySelectorAll('input[name],select[name]')] : []
+  if (!fields.some(field=>field.name === 'amount')) return
+  draft = fields.filter(field=>field.name !== 'again').map(field=>[field,field.value])
+  window.addEventListener('beforeunload',warnBeforeUnload)
+}
+
+function confirmDiscard(proceed) {
+  if (!hasChanges()) return proceed()
+  const prompt = $('#discard')
+  prompt.returnValue = ''
+  prompt.onclose = () => {
+    prompt.onclose = null
+    if (prompt.returnValue === 'discard') proceed()
+  }
+  prompt.showModal()
+}
+
 function dialog(title, body, save, onSave) {
   modal.innerHTML = `<form>
     <div class="heading"><h2 id="dialogTitle">${title}</h2>
@@ -465,7 +497,9 @@ function dialog(title, body, save, onSave) {
     <p role="alert" id="warning"></p>
     ${save ? '<div class="formActions"><button type="button" class="secondary" data-act="close">Cancelar</button><button class="primary">'+save+'</button></div>' : ''}
   </form>`
-  modal.querySelector('form').onsubmit = async e => {
+  const form = modal.querySelector('form')
+  protectDraft(form)
+  form.onsubmit = async e => {
     e.preventDefault()
     if (busy || !onSave) return
     busy = true
@@ -678,7 +712,10 @@ document.addEventListener('click',e=>{
   const btn = e.target.closest('[data-act]')
   if (!btn || busy) return
   e.preventDefault()
-  actions[btn.dataset.act](btn.dataset.value)
+  const {act,value} = btn.dataset
+  const run = () => actions[act](value)
+  if (['close','copy','remove','removePlan','dropBudget'].includes(act)) confirmDiscard(run)
+  else run()
 })
 document.addEventListener('keydown',e=>{
   if (modal.open || busy || e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('main').hidden
@@ -693,7 +730,11 @@ document.addEventListener('keydown',e=>{
   }
 })
 window.addEventListener('hashchange',()=>{ filters=emptyFilters(); search=false; render() })
-modal.addEventListener('cancel',e=>{ if(busy) e.preventDefault() })
+modal.addEventListener('cancel',e=>{
+  e.preventDefault()
+  if (!busy) confirmDiscard(actions.close)
+})
+modal.onclose = () => { if (!modal.open) protectDraft(null) }
 new ResizeObserver(()=>paint(canvas,dark)).observe(canvas)
 theme()
 try {

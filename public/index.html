@@ -46,6 +46,14 @@
   </main>
   <div id="error" role="alert" hidden></div>
   <dialog id="modal" aria-labelledby="dialogTitle"></dialog>
+  <dialog id="discard" aria-labelledby="discardTitle" aria-describedby="discardNote">
+    <h2 id="discardTitle">¿Descartar los cambios?</h2>
+    <p id="discardNote">Si seguís, se perderán los cambios que todavía no guardaste.</p>
+    <form method="dialog" class="formActions">
+      <button class="primary" value="keep" autofocus>Seguir editando</button>
+      <button class="secondary danger" value="discard">Descartar</button>
+    </form>
+  </dialog>
   <div id="message" role="status"></div>
 </body>
 </html>
