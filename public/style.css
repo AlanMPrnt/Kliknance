@@ -114,6 +114,8 @@ footer {border-top:1px solid var(--line);margin:48px 0 28px;padding-top:20px}
 .calendar button {align-items:flex-start;flex-direction:column;justify-content:space-between;padding:12px;height:94px;border:1px solid var(--line);border-radius:10px;
   background:color-mix(in srgb,var(--accent) var(--heat),transparent)}
 .calendar button:hover,.calendar .today {border-color:var(--accent)}
+.dayKeys {display:none;margin-top:12px;color:var(--soft);font-size:13px;line-height:1.5}
+:is(.calendar,.plot):has(button:focus-visible)+.dayKeys {display:block}
 .calendar small {font-weight:600;overflow-wrap:anywhere;max-width:100%}
 dialog {padding:28px;color:var(--text);background:var(--paper);border:none;border-radius:20px;width:min(450px,94%);box-shadow:0 22px 70px #15100530}
 dialog::backdrop {background:#080e1760;backdrop-filter:blur(4px)}
@@ -227,7 +229,7 @@ aside .heading {padding-top:21px;border-top:1px solid var(--line)}
 .column.emptyBar i {background:var(--line);min-height:2px}
 .column span {position:absolute;top:calc(100% + 5px);font-size:12px;color:var(--soft)}
 .column.selected i,.column:hover i,.column:focus-visible i {background:var(--accent)}
-.column.selected span,.column:hover span {color:var(--link);font-weight:600}
+.column.selected span,.column:hover span,.column:focus-visible span {color:var(--link);font-weight:600}
 .plot:has(.column:hover) .column:not(:hover) i {opacity:.65}
 .movements {scroll-margin-top:22px}
 .day h3 {display:flex;justify-content:space-between}

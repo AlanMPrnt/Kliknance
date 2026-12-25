@@ -315,6 +315,12 @@ function budgetForm() {
     })
 }
 
+function setActivity(accumulated) {
+  cumulative = accumulated
+  render()
+  $('.activity [aria-pressed="true"]').focus()
+}
+
 function activity(data) {
   const series = timeline(data,month)
   const peak = series.reduce((a,b)=>b.total > a.total ? b : a)
@@ -342,13 +348,43 @@ function activity(data) {
       </div>
     </div>
     <p id="reading">${cumulative ? 'Hasta el ' : 'Máximo el '}${Number(initial.date.slice(-2))} de ${allMonths[Number(month.slice(5))-1].toLowerCase()} · <b>${compact(initial[key])}</b></p>
-    <div class="plot">${bars}</div>
+    <div class="plot" role="toolbar" aria-label="Actividad de ${monthName()}" aria-describedby="dayKeys">${bars}</div>
+    <p class="dayKeys" id="dayKeys">Usá ← y → para cambiar de día. Inicio y Fin van al primer y último día del mes.</p>
   </section>`
 }
 
+// One Tab stop for the month. Keep native button activation and Tab navigation.
+function bindDayKeys(group, weekly = false) {
+  const days = [...group.querySelectorAll('button')]
+  if (!days.length) return
+  let current = group.querySelector('.selected, .today') || days[0]
+  for (const day of days) day.tabIndex = day === current ? 0 : -1
+  group.addEventListener('focusin',e=>{
+    if (!days.includes(e.target)) return
+    current.tabIndex = -1
+    current = e.target
+    current.tabIndex = 0
+  })
+  group.addEventListener('keydown',e=>{
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return
+    const i = days.indexOf(e.target)
+    if (i < 0) return
+    const moves = {ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:days.length-1}
+    if (weekly) {
+      moves.ArrowUp = i-7
+      moves.ArrowDown = i+7
+    }
+    if (!Object.hasOwn(moves,e.key)) return
+    e.preventDefault()
+    days[moves[e.key]]?.focus()
+  })
+}
+
 function bindChart() {
+  if (page() === 'calendario') return bindDayKeys($('.calendar'),true)
   const plot = $('.plot')
   if (!plot) return
+  bindDayKeys(plot)
   const reading = $('#reading')
   const original = reading.innerHTML
   const showValue = e => {
@@ -358,7 +394,11 @@ function bindChart() {
   const reset = () => { reading.innerHTML = original }
   plot.addEventListener('pointerover',showValue)
   plot.addEventListener('focusin',showValue)
-  plot.addEventListener('pointerleave',reset)
+  plot.addEventListener('pointerleave',()=>{
+    const focused = plot.querySelector('.column:focus-visible')
+    if (focused) reading.textContent = focused.dataset.info
+    else reset()
+  })
   plot.addEventListener('focusout',reset)
 }
 
@@ -443,7 +483,8 @@ function calendar(data) {
   const pending = Object.groupBy(payments.ledger(month).pending,p=>p.due)
   const map = Object.groupBy(data,r=>r.date)
   const max = Math.max(1,...Object.values(map).map(sum))
-  let html = '<div class="heading"><h2>Calendario</h2><span>Elegí un día para ver o cargar gastos</span></div><div class="calendar">'
+  let html = `<div class="heading"><h2>Calendario</h2><span>Elegí un día para ver o cargar gastos</span></div>
+    <div class="calendar" role="group" aria-label="Calendario de ${monthName()}" aria-describedby="dayKeys">`
   html += ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'].map(d=>'<span>'+d+'</span>').join('')
   html += '<i></i>'.repeat(start)
   for (let i=1;i<=lastDay();i++) {
@@ -454,7 +495,8 @@ function calendar(data) {
       aria-label="${dayName(date)} · ${total ? money(total) : dues ? 'Sin gastos' : 'Nuevo gasto'}${dues?' · '+dues+' por pagar':''}" style="--heat:${total ? 6+total*24/max : 0}%">
       <span>${i}${dues ? '<i class="dueMark"></i>' : ''}</span>${total ? '<small>'+compact(total)+'</small>' : ''}</button>`
   }
-  return html+'</div>' + (Object.keys(pending).length ? '<p class="dueKey"><i class="dueMark"></i> Pago pendiente · Elegí el día para ver el detalle.</p>' : '')
+  html += '</div><p class="dayKeys" id="dayKeys">Usá ← y → para cambiar de día y ↑ y ↓ para cambiar de semana. Inicio y Fin van al primer y último día del mes.</p>'
+  return html + (Object.keys(pending).length ? '<p class="dueKey"><i class="dueMark"></i> Pago pendiente · Elegí el día para ver el detalle.</p>' : '')
 }
 
 function dialog(title, body, save, onSave) {
@@ -558,6 +600,7 @@ function drill(key,value) {
   if (page() !== 'resumen') history.pushState(null, '', '#resumen')
   render()
   $('.movements').scrollIntoView({block:'start'})
+  if (key === 'date') $('#results .entry')?.focus({preventScroll:true})
 }
 
 function chooseMonth(year) {
@@ -607,8 +650,8 @@ const actions = {
   },
   dropBudget:()=>dialog('¿Quitar límite?', '<p>Se quita el presupuesto de '+monthName().toLowerCase()+'. Tus gastos se conservan.</p>',
     'Quitar límite',()=>updateBudget(null)),
-  daily:()=>{ cumulative = false; render() },
-  cumulative:()=>{ cumulative = true; render() },
+  daily:()=>setActivity(false),
+  cumulative:()=>setActivity(true),
   prev:()=>setMonth(shiftMonth(month,-1)), next:()=>setMonth(shiftMonth(month,1)),
   month:()=>chooseMonth(+month.slice(0,4)),
   backYear:()=>chooseMonth(Math.max(1900,+$('#year').textContent-1)),
