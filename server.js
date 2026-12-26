@@ -6,12 +6,40 @@ import { resolve } from 'node:path'
 import { planStore } from './plan-store.js'
 import { validate, amountError, dateKey } from './public/model.js'
 
+const requestKey = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const root = new URL('./public/', import.meta.url)
 const types = {
   '/': 'text/html', '/style.css': 'text/css', '/mark.svg': 'image/svg+xml',
   '/schedules.js': 'text/javascript', '/payments.js': 'text/javascript', '/payments.css': 'text/css',
   '/app.js': 'text/javascript', '/landscape.js': 'text/javascript',
   '/model.js': 'text/javascript', '/icons.js': 'text/javascript', '/demo.js': 'text/javascript'
+}
+
+// A lost HTTP response must not turn a retry into a second expense.
+// Keep only the request key after deletion so a late retry cannot restore the expense.
+function expenseRecorder(db, add) {
+  db.exec(`CREATE TABLE IF NOT EXISTS expense_requests (
+    requestId TEXT PRIMARY KEY,
+    expenseId INTEGER UNIQUE REFERENCES expenses(id) ON DELETE SET NULL
+  ) STRICT;`)
+  const lookup = db.prepare(`SELECT (e.date,e.title,e.cents,e.category,e.method) = (?,?,?,?,?) AS unchanged
+    FROM expense_requests r LEFT JOIN expenses e ON e.id=r.expenseId WHERE r.requestId=?`)
+  const remember = db.prepare('INSERT INTO expense_requests (requestId,expenseId) VALUES (?,?)')
+  return (requestId, values) => {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const previous = lookup.get(...values,requestId)
+      if (!previous) {
+        const expense = add.run(...values)
+        remember.run(requestId,expense.lastInsertRowid)
+      }
+      db.exec('COMMIT')
+      return !previous || !!previous.unchanged
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
 }
 
 export function createApp(filename) {
@@ -35,6 +63,7 @@ export function createApp(filename) {
   const edit = db.prepare('UPDATE expenses SET date=?,title=?,cents=?,category=?,method=? WHERE id=?')
   const remove = db.prepare('DELETE FROM expenses WHERE id=?')
   const schedules = planStore(db,list,add)
+  const recordOnce = expenseRecorder(db,add)
   const server = createServer(async (req, res) => {
     const host = '127.0.0.1:' + server.address().port
     res.setHeader('Cache-Control', 'no-store')
@@ -100,6 +129,13 @@ export function createApp(filename) {
           if (fixed && row.cents !== fixed) return send(400,'El importe de una cuota es fijo.')
         }
         const values = [row.date, row.title.trim(), row.cents, row.category, row.method]
+        if (method === 'POST' && row.requestId !== undefined) {
+          if (typeof row.requestId !== 'string' || !requestKey.test(row.requestId))
+            return send(400,'El identificador de la solicitud no es válido.')
+          if (!recordOnce(row.requestId,values))
+            return send(409,'Este envío ya se procesó y los datos cambiaron. Recargá la página y revisá tus gastos.')
+          return send(200,list.all())
+        }
         result = match ? edit.run(...values, id) : add.run(...values)
       }
       if (!result.changes) return send(404, 'El gasto ya no existe. Actualizá la página.')
