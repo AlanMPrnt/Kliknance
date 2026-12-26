@@ -484,10 +484,16 @@ function dialog(title, body, save, onSave) {
 }
 
 async function api(method='GET', id='', row, collection='expenses') {
-  const response = await fetch('/api/' + collection + (id ? '/'+id : ''), {
-    method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(row)
-  })
-  const result = await response.json()
+  let response, result
+  try {
+    response = await fetch('/api/' + collection + (id ? '/'+id : ''), {
+      method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(row)
+    })
+    result = await response.json()
+  } catch (error) {
+    if (row?.requestId) throw new Error('No se pudo confirmar el guardado. Volvé a guardar desde este formulario sin cambiar los datos.')
+    throw error
+  }
   if (!response.ok) throw new Error(result)
   return result
 }
@@ -509,6 +515,8 @@ async function change(method, id, row) {
 }
 
 function expenseForm(row, preset='', copy=null) {
+  // Reuse the key only while retrying this particular form.
+  const requestId = !row && !demo ? crypto.randomUUID() : undefined
   const initial = row || copy
   const recent = recentExpenses(rows)
   const shortcuts = !initial && recent.length ? `
@@ -538,6 +546,7 @@ function expenseForm(row, preset='', copy=null) {
     </div>` : '<label class="again"><input type="checkbox" name="again"> Guardar y cargar otro</label><span role="status" id="saved"></span>'}
     `, row ? 'Guardar cambios' : 'Guardar gasto', async form => {
     const item = {title:form.title.trim(),cents:parseAmount(form.amount),method:form.method,category:form.category,date:form.date}
+    if (requestId) item.requestId = requestId
     const error = validate(item)
     if (error) throw new Error(error)
     if (row && payments.linked(row.id) && item.date > dateKey()) throw new Error('La fecha de pago no puede ser futura.')
