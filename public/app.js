@@ -74,6 +74,7 @@ function render() {
     else a.removeAttribute('aria-current')
   })
   $('#month').textContent = monthName()
+  $('#month').setAttribute('aria-label',monthName()+' · Ver resumen anual y elegir un mes')
   $('[data-act="prev"]').disabled = month === '1900-01'
   $('[data-act="next"]').disabled = month === '2099-12'
   $('#privacy').innerHTML = icon(hidden ? 'hidden' : 'eye',17)
@@ -560,12 +561,48 @@ function drill(key,value) {
   $('.movements').scrollIntoView({block:'start'})
 }
 
+function changeYear(step) {
+  const year = Number($('#year').textContent) + step
+  if (year < 1900 || year > 2099) return
+  chooseMonth(year)
+  const action = step < 0 ? 'backYear' : 'nextYear'
+  const button = modal.querySelector(`[data-act="${action}"]`)
+  const target = button.disabled ? modal.querySelector('.year button:enabled') : button
+  target.focus()
+}
+
 function chooseMonth(year) {
+  // Use all recorded expenses, independent of the filters on the current month.
+  const recorded = rows.filter(row=>row.date.startsWith(year+'-'))
+  const groups = Object.groupBy(recorded,row=>row.date.slice(0,7))
+  const months = allMonths.map((name,index)=>{
+    const key = year+'-'+String(index+1).padStart(2,'0')
+    const items = groups[key] || []
+    return {key,name,count:items.length,total:sum(items)}
+  })
+  const peak = Math.max(...months.map(m=>m.total))
+  const active = months.filter(m=>m.count).length
+  const coverage = active ? plural(recorded.length)+' en '+active+(active===1?' mes':' meses') : 'Sin gastos registrados'
+  const yearButton = (act,label,symbol,disabled) =>
+    `<button type="button" class="plain" data-act="${act}" aria-label="${label}" aria-describedby="year" ${disabled?'disabled':''}>${icon(symbol)}</button>`
   dialog('Elegí un mes', `
-    <div class="year">${buttons('backYear','Año anterior','prev')}<strong id="year">${year}</strong>${buttons('nextYear','Año siguiente','next')}</div>
-    <div class="monthGrid">${allMonths.map((name,i)=>{
-      const key = year+'-'+String(i+1).padStart(2,'0')
-      return `<button type="button" class="${key === month ? 'selected' : ''}" data-act="selectMonth" data-value="${key}">${name.slice(0,3)}</button>`
+    <div class="year">
+      ${yearButton('backYear','Año anterior','prev',year===1900)}
+      <strong id="year">${year}</strong>
+      ${yearButton('nextYear','Año siguiente','next',year===2099)}
+    </div>
+    <div class="yearSummary">
+      <span>Total anual en ARS · ${coverage}</span>
+      <strong>${money(sum(recorded))}</strong>
+    </div>
+    <div class="monthGrid">${months.map(({key,name,count,total})=>{
+      const value = count ? (hidden ? plural(count) : compact(total)) : '—'
+      const label = count ? plural(count)+(hidden?'':' · '+compact(total)) : 'Sin gastos'
+      return `<button type="button" data-act="selectMonth" data-value="${key}"
+        aria-label="${name} ${year} · ${label}" ${key===month?'aria-current="true"':''}
+        ${!hidden && total ? `style="--share:${100*total/peak}%"` : ''}>
+        ${name}<small>${value}</small>
+      </button>`
     }).join('')}</div>
     <button type="button" class="text" data-act="selectMonth" data-value="${currentMonth()}">Ir al mes actual</button>`)
 }
@@ -611,8 +648,8 @@ const actions = {
   cumulative:()=>{ cumulative = true; render() },
   prev:()=>setMonth(shiftMonth(month,-1)), next:()=>setMonth(shiftMonth(month,1)),
   month:()=>chooseMonth(+month.slice(0,4)),
-  backYear:()=>chooseMonth(Math.max(1900,+$('#year').textContent-1)),
-  nextYear:()=>chooseMonth(Math.min(2099,+$('#year').textContent+1)),
+  backYear:()=>changeYear(-1),
+  nextYear:()=>changeYear(1),
   selectMonth:value=>{ modal.close(); setMonth(value) },
   new:value=>expenseForm(null,value),
   copy:id=>expenseForm(null, dateKey(), rows.find(r=>r.id === Number(id))),

@@ -130,9 +130,13 @@ input,select,.amount {border:1px solid var(--line);border-radius:9px;padding:11p
 #warning:not(:empty),dialog p {margin:15px 0;overflow-wrap:anywhere}
 #error {text-align:center;padding:60px}
 .year {font-size:18px}
-.monthGrid {display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:14px 0 24px}
-.monthGrid button {height:42px;border-radius:8px}
-.monthGrid .selected {color:var(--link);background:var(--hover);font-weight:650}
+.yearSummary {margin:12px 0 18px;text-align:center;font-size:13px;color:var(--soft)}
+.yearSummary strong {display:block;color:var(--text);font-size:26px;font-weight:600;letter-spacing:-.8px;overflow-wrap:anywhere}
+.monthGrid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:6px;margin-bottom:20px}
+.monthGrid button {flex-direction:column;align-items:start;gap:4px;padding:10px 6px;min-width:0;border-radius:8px;font-size:14px}
+.monthGrid small {color:var(--soft);font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;max-width:100%}
+.monthGrid button:after {content:"";width:var(--share,0%);height:3px;border-radius:3px;background:var(--accent)}
+.monthGrid [aria-current] {color:var(--link);background:var(--hover);font-weight:650}
 #message:not(:empty) {position:fixed;bottom:30px;left:50%;transform:translateX(-50%);color:var(--page);background:var(--text);padding:12px 22px;border-radius:10px;box-shadow:0 6px 20px #0002;text-align:center}
 @media(max-width:960px){
   .wrap {width:93%}
