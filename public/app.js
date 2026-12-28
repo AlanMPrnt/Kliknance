@@ -1,5 +1,5 @@
 import { paymentTools } from './payments.js'
-import { categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
+import { catalog, catalogError, currencyOf, inCurrency, categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
 import { paint } from './landscape.js'
 import { icon } from './icons.js'
 import { example } from './demo.js'
@@ -11,6 +11,7 @@ const demo = new URLSearchParams(location.search).has('demo')
 const allMonths = 'Enero Febrero Marzo Abril Mayo Junio Julio Agosto Septiembre Octubre Noviembre Diciembre'.split(' ')
 const currentMonth = () => dateKey().slice(0, 7)
 const emptyFilters = () => ({ q: '', category: '', method: '', date: '' })
+let currency = 'ARS'
 let rows = [], month = currentMonth(), filters = emptyFilters()
 let budgets = new Map(), cumulative = false
 let reference, fullMonths = false
@@ -20,10 +21,10 @@ let search = false, busy = false, timer
 const esc = text => text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const normalize = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 const fmt = new Intl.NumberFormat('es-AR',{minimumFractionDigits:2, maximumFractionDigits:2})
-const money = cents => hidden ? '•••••' : '$ ' + fmt.format(cents/100)
+const money = cents => hidden ? '•••••' : (currency === 'USD' ? 'US$ ' : '$ ') + fmt.format(cents/100)
 const compact = cents => money(cents).replace(/,00$/, '')
 const page = () => ['calendario','categorias','comparar','pagos'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'resumen'
-const entries = () => rows.filter(r => r.date.startsWith(month))
+const entries = (unit=currency) => inCurrency(rows,unit).filter(r => r.date.startsWith(month))
 const visible = r => (!filters.category || r.category === filters.category)
   && (!filters.method || r.method === filters.method) && (!filters.date || r.date === filters.date)
   && normalize(r.title).includes(normalize(filters.q.trim()))
@@ -33,8 +34,8 @@ const monthName = (key = month) => allMonths[Number(key.slice(5))-1] + ' ' + key
 const plural = n => n === 1 ? '1 gasto' : n + ' gastos'
 const buttons = (act, label, symbol) =>
   `<button class="plain" data-act="${act}" title="${label}" aria-label="${label}">${icon(symbol)}</button>`
-const tile = i => `<span class="tile c${i}">${icon(i,21)}</span>`
-const options = (items, selected) => items.map(s => `<option ${s === selected ? 'selected' : ''}>${s}</option>`).join('')
+const tile = i => `<span class="tile c${i%9}">${icon(i>8?8:i,21)}</span>`
+const options = (items, selected) => items.map(s => `<option ${s === selected ? 'selected' : ''}>${esc(s)}</option>`).join('')
 function dayName(date) {
   const d = new Date(date + 'T12:00:00')
   const yesterday = new Date()
@@ -67,6 +68,7 @@ function setMonth(value) {
   render()
 }
 function render() {
+  if (page() === 'pagos') currency = 'ARS'
   const data = entries(), total = sum(data)
   const days = month === currentMonth() ? new Date().getDate() : lastDay()
   $('nav').querySelectorAll('a').forEach(a => {
@@ -79,8 +81,12 @@ function render() {
   $('#privacy').innerHTML = icon(hidden ? 'hidden' : 'eye',17)
   $('#privacy').title = hidden ? 'Mostrar importes' : 'Ocultar importes'
   $('#privacy').setAttribute('aria-label', $('#privacy').title)
-  const [whole, fraction] = money(total).split(',')
-  $('#total').innerHTML = `<strong>${whole}</strong>${fraction ? '<small>,'+fraction+'</small>' : ''}<b>ARS</b>`
+  const [whole, fraction] = money(total).replace('US$', '$').split(',')
+  $('#total').innerHTML = `<strong>${whole}</strong>${fraction ? '<small>,'+fraction+'</small>' : ''}<b>${currency}</b>`
+  const other = currency === 'ARS' ? 'USD' : 'ARS'
+  const alternate = $('#otherCurrency')
+  alternate.innerHTML = other+' · '+(hidden?'•••••':fmt.format(sum(entries(other))/100))+' '+icon('arrow',15)
+  alternate.setAttribute('aria-label','Ver gastos en '+other+' · '+alternate.textContent)
   $('#total').classList.toggle('long',whole.length > 10)
   $('#facts').innerHTML = plural(data.length) + (data.length ? ' <span>·</span> ' + compact(Math.round(total/days)) + ' por día' : ' registrados')
   $('#status').innerHTML = demo ? 'Vista de ejemplo' : 'Datos locales &nbsp; · &nbsp; <a href="/?demo">Ver ejemplo</a>'
@@ -115,7 +121,7 @@ function render() {
 
 function referenceMonths() {
   const previous = shiftMonth(month,-1)
-  const history = new Set(rows.map(r=>r.date.slice(0,7)).filter(key=>key < month))
+  const history = new Set(inCurrency(rows,currency).map(r=>r.date.slice(0,7)).filter(key=>key < month))
   if (previous >= '1900-01') history.add(previous)
   return [...history].sort().reverse()
 }
@@ -124,7 +130,7 @@ function getReport() {
   const choices = referenceMonths()
   if (!choices.includes(reference)) reference = choices[0]
   if (!reference) return null
-  return compareMonths(rows,month,reference,dateKey(),fullMonths)
+  return compareMonths(rows,month,reference,dateKey(),fullMonths,currency)
 }
 
 function formatDelta(n) {
@@ -204,7 +210,7 @@ function categoryDetails(part,a,b) {
     </button>`).join('') : '<p>Sin movimientos en este período.</p>'}</div>`
   return `<details id="detail-${part.index}">
     <summary>
-      <span>${tile(part.index)}${part.name}</span>
+      <span>${tile(part.index)}${esc(part.name)}</span>
       <span data-month="${monthName(a.key).slice(0,3)}">${compact(part.amount)}</span>
       <span data-month="${monthName(b.key).slice(0,3)}">${compact(part.before)}</span>
       <span class="${part.diff > 0 ? 'more' : part.diff < 0 ? 'less' : ''}">${formatDelta(part.diff)}</span>${icon('next',16)}
@@ -251,7 +257,7 @@ function comparison(report) {
       <strong class="${delta>0?'more':delta<0?'less':''}">${formatDelta(delta)}</strong>
       <p>${delta ? changePct(delta,b.total)+' que en '+monthName(b.key).toLowerCase() : 'Mismo gasto en ambos períodos'}</p>
       ${drivers.map(p=>`<button data-act="detail" data-value="${p.index}">
-        <span>${p.diff>0?'Mayor suba':'Mayor baja'} · ${p.name}</span><b>${formatDelta(p.diff)}</b>${icon('next',15)}</button>`).join('')}
+        <span>${p.diff>0?'Mayor suba':'Mayor baja'} · ${esc(p.name)}</span><b>${formatDelta(p.diff)}</b>${icon('next',15)}</button>`).join('')}
     </section>
   </div>
   <section class="changes">
@@ -364,7 +370,7 @@ function bindChart() {
 
 function overview(data) {
   const active = ['category','method','date'].some(k => filters[k])
-  return `<div class="overview">
+  return `<div class="overview ${currency==='USD'?'dollars':''}">
     <div class="ledger">
       ${data.length && !hidden ? activity(data) : ''}
       <section class="movements">
@@ -377,11 +383,11 @@ function overview(data) {
           </div>
         </div>
         ${search ? '<input id="search" type="search" placeholder="Buscar por concepto…" aria-label="Buscar por concepto" value="'+esc(filters.q)+'">' : ''}
-        ${active ? `<button class="chip" data-act="clear">${[filters.category,filters.method,filters.date && dayName(filters.date)].filter(Boolean).join(' · ')} ${icon('close',15)}</button>` : ''}
+        ${active ? `<button class="chip" data-act="clear">${[filters.category,filters.method,filters.date && dayName(filters.date)].filter(Boolean).map(esc).join(' · ')} ${icon('close',15)}</button>` : ''}
         <div id="results">${results()}</div>
       </section>
     </div>
-    <div class="sideBudget">${budgetPanel(sum(data))}${payments.overview()}</div>
+    ${currency==='ARS'?`<div class="sideBudget">${budgetPanel(sum(data))}${payments.overview()}</div>`:''}
     ${data.length ? `<aside>
       <div class="heading"><h2>Por categoría</h2><a class="plain" title="Ver categorías" aria-label="Ver categorías" href="#categorias">${icon('arrow')}</a></div>
       ${distribution(data)}
@@ -406,7 +412,7 @@ function results() {
     `<section class="day"><h3>${dayName(date)} ${items.length > 1 ? '<span>'+compact(sum(items))+'</span>' : ''}</h3>
       ${items.map(r => `<button class="entry" data-act="edit" data-value="${r.id}">
         ${tile(categories.indexOf(r.category))}
-        <span class="concept"><strong>${esc(r.title)}</strong><small>${r.category} &nbsp;·&nbsp; ${r.method}</small></span>
+        <span class="concept"><strong>${esc(r.title)}</strong><small>${esc(r.category)} &nbsp;·&nbsp; ${esc(r.method)}</small></span>
         <b>${money(r.cents)}</b>${icon('more',18)}
       </button>`).join('')}
     </section>`).join('')
@@ -417,30 +423,101 @@ function distribution(data) {
   let ticks = '', index = 0, limit = parts[0]?.total || 0
   for (let i = 0; i < 100; i++) {
     while ((i+.5)*total/100 > limit && index < parts.length-1) limit += parts[++index].total
-    ticks += `<path class="c${parts[index]?.index ?? 'x'}" d="M100 6v21" transform="rotate(${i*3.6} 100 100)"/>`
+    ticks += `<path class="c${parts.length?parts[index].index%9:'x'}" d="M100 6v21" transform="rotate(${i*3.6} 100 100)"/>`
   }
   return `<div class="ring">
     <svg viewBox="0 0 200 200" aria-hidden="true">${ticks}</svg>
     <div><strong>${parts.length}</strong>${parts.length === 1 ? 'Categoría' : 'Categorías'}</div>
   </div>` + (parts.length ? parts.map(p =>
-    `<button class="legend c${p.index}" data-act="category" data-value="${p.name}">
-       <i></i>${p.name}<b>${compact(p.total)}</b><small>${Math.round(100*p.total/total)}%</small>
+    `<button class="legend c${p.index%9}" data-act="category" data-value="${esc(p.name)}">
+       <i></i><span>${esc(p.name)}</span><b>${compact(p.total)}</b><small>${Math.round(100*p.total/total)}%</small>
      </button>`).join('') : '<p class="muted">Acá vas a ver cómo se reparten tus gastos.</p>')
 }
 
 function categoryPage(data) {
   const parts = breakdown(data), total = sum(data)
-  return `<div class="heading"><h2>Categorías</h2><span>${plural(data.length)}</span></div>
-    ${[...parts, ...categories.map((name,index) => ({name,index,total:0,count:0})).filter(c=>!parts.some(p=>p.name===c.name))]
-      .map(p => `<button class="category c${p.index}" data-act="${p.count ? 'category' : 'new'}" data-value="${p.name}">
-      ${tile(p.index)}<span class="concept"><strong>${p.name}</strong><small>${plural(p.count)}</small></span>
-      <span class="bar"><i style="width:${total ? p.total*100/total : 0}%"></i></span>
-      <b>${money(p.total)}</b>${icon(p.count ? 'next' : 'plus',18)}</button>`).join('')}`
+  const edit = (kind,name) => `<button class="plain" data-act="editLabel" data-value="${kind}:${esc(name)}"
+    title="Editar ${esc(name)}" aria-label="Editar ${esc(name)}">${icon('edit',16)}</button>`
+  const add = (kind,label) => `<button class="text" data-act="addLabel" data-value="${kind}">${icon('plus',16)}${label}</button>`
+  const unused = categories.map((name,index)=>({name,index,total:0,count:0})).filter(c=>!parts.some(p=>p.name===c.name))
+  return `<div class="catalogGrid"><section>
+    <div class="heading"><h2>Categorías</h2>${add('category','Nueva categoría')}</div>
+    ${[...parts,...unused].map(p=>`<div class="catalogRow">
+      <button class="category c${p.index%9}" data-act="${p.count ? 'category' : 'newCategoryExpense'}" data-value="${esc(p.name)}">
+        ${tile(p.index)}<span class="concept"><strong>${esc(p.name)}</strong><small>${plural(p.count)}</small></span>
+        <span class="bar"><i style="width:${total ? p.total*100/total : 0}%"></i></span>
+        <b>${money(p.total)}</b>
+      </button>${edit('category',p.name)}</div>`).join('')}
+  </section><section id="methods">
+    <div class="heading"><h2>Medios de pago</h2>${add('method','Agregar')}</div>
+    ${methods.map(name=>{
+      const items = data.filter(r=>r.method===name)
+      return `<div class="catalogRow"><button class="category" data-act="${items.length?'method':'newMethodExpense'}" data-value="${esc(name)}">
+        <span class="concept"><strong>${esc(name)}</strong><small>${plural(items.length)}</small></span>
+        <b>${compact(sum(items))}</b></button>${edit('method',name)}</div>`
+    }).join('')}
+  </section></div>`
+}
+
+function useCatalog(lists) {
+  for (const kind of ['category','method']) catalog[kind].splice(0,catalog[kind].length,...lists[kind])
+}
+
+const editor = $('#catalogDialog')
+function labelForm(kind,previous) {
+  const category = kind === 'category'
+  const title = category ? (previous?'Editar categoría':'Nueva categoría') : (previous?'Editar medio de pago':'Nuevo medio de pago')
+  editor.innerHTML = `<form>
+    <div class="heading"><h2 id="catalogTitle">${title}</h2>
+      <button type="button" class="plain" aria-label="Cerrar">${icon('close')}</button></div>
+    <label>Nombre<input name="label" required maxlength="36" autofocus autocomplete="off"
+      placeholder="${category?'Ej. Mascotas':'Ej. Visa del banco'}" value="${esc(previous || '')}"></label>
+    <p class="formNote">${previous?'El nombre se actualiza también en tus gastos y planes.':
+      category?'Vas a poder usarla en cualquier mes.':'Usá un apodo. Evitá ingresar números de tarjeta o claves.'}</p>
+    <p class="danger" role="alert"></p>
+    <div class="formActions"><button type="button" class="secondary">Cancelar</button>
+    <button class="primary">${previous?'Guardar cambios':'Agregar'}</button></div></form>`
+  for (const btn of editor.querySelectorAll('[type=button]')) btn.onclick = ()=>{ if (!busy) editor.close() }
+  editor.oncancel = e=>{ if (busy) e.preventDefault() }
+  editor.querySelector('form').onsubmit = async e=>{
+    e.preventDefault()
+    if (busy) return
+    const name = e.target.elements.label.value.trim().normalize('NFC')
+    busy = true
+    try {
+      const error = catalogError(catalog,kind,previous,name)
+      if (error) throw new Error(error)
+      if (demo) {
+        const list = catalog[kind]
+        if (previous) list[list.indexOf(previous)] = name
+        else list.push(name)
+      } else {
+        useCatalog(await api('POST','',{kind,previous,name},'catalog'))
+      }
+      if (previous) {
+        for (const row of rows) if (row[kind] === previous) row[kind] = name
+        payments.rename(kind,previous,name)
+        if (filters[kind] === previous) filters[kind] = name
+      }
+      if (modal.open) {
+        const field = modal.querySelector('select[name="'+kind+'"]')
+        field.innerHTML = options(catalog[kind],name)
+        field.dispatchEvent(new Event('change'))
+      }
+      editor.close()
+      render()
+      notice(previous?'Nombre actualizado':category?'Categoría agregada':'Medio de pago agregado')
+    } catch (error) {
+      editor.querySelector('[role=alert]').textContent = error.message
+    } finally { busy = false }
+  }
+  editor.showModal()
+  editor.querySelector('input').select()
 }
 
 function calendar(data) {
   const start = (new Date(month+'-01T12:00:00').getDay()+6)%7
-  const pending = Object.groupBy(payments.ledger(month).pending,p=>p.due)
+  const pending = currency==='ARS' ? Object.groupBy(payments.ledger(month).pending,p=>p.due) : {}
   const map = Object.groupBy(data,r=>r.date)
   const max = Math.max(1,...Object.values(map).map(sum))
   let html = '<div class="heading"><h2>Calendario</h2><span>Elegí un día para ver o cargar gastos</span></div><div class="calendar">'
@@ -501,6 +578,12 @@ async function change(method, id, row) {
     rows = await api(method,id,row)
   }
   if (method === 'DELETE') payments.markDeleted(id)
+  if (row && currencyOf(row)!==currency) {
+    currency = currencyOf(row)
+    if (page()==='pagos') history.pushState(null,'','#resumen')
+    filters = emptyFilters()
+    search = false
+  }
   const targetMonth = row ? row.date.slice(0,7) : month
   if ((page() === 'comparar' && (targetMonth === reference || targetMonth === month)) || (id && page() === 'pagos')) render()
   else if (targetMonth !== month || (row && !visible(row))) setMonth(targetMonth)
@@ -508,28 +591,36 @@ async function change(method, id, row) {
   notice(method === 'DELETE' ? 'Gasto eliminado' : id ? 'Gasto actualizado' : 'Gasto registrado')
 }
 
-function expenseForm(row, preset='', copy=null) {
+function expenseForm(row, preset='', copy=null, category='', method='') {
   const initial = row || copy
-  const recent = recentExpenses(rows)
+  const recent = recentExpenses(inCurrency(rows,currency))
   const shortcuts = !initial && recent.length ? `
     <div class="recents">
       <span>Repetir reciente</span>
       <div>${recent.map(item=>`<button type="button" data-act="repeat" data-value="${item.id}"
-        class="c${categories.indexOf(item.category)}" title="${esc(item.title)}">${icon(categories.indexOf(item.category),15)}<span>${esc(item.title)}</span></button>`).join('')}</div>
+        class="c${categories.indexOf(item.category)%9}" title="${esc(item.title)}">${icon(Math.min(8,categories.indexOf(item.category)),15)}<span>${esc(item.title)}</span></button>`).join('')}</div>
     </div>` : ''
   const date = preset.includes('-') ? preset : filters.date || (month === currentMonth() ? dateKey() : month+'-01')
-  const cat = categories.includes(preset) ? preset : filters.category
+  const unit = initial ? currencyOf(initial) : currency
+  const linked = row && payments.linked(row.id)
   dialog(row ? 'Editar gasto' : copy ? 'Repetir gasto' : 'Nuevo gasto', `
     ${shortcuts}
     ${row && payments.linked(row.id) ? '<p class="planHint">Este gasto corresponde a un pago programado.</p>' : ''}
-    <label>Monto en pesos argentinos
-      <div class="amount"><span>$</span><input name="amount" aria-label="Monto" autofocus required inputmode="decimal" maxlength="18" autocomplete="off"
+    <div class="moneyFields">
+    <label>Monto
+      <div class="amount"><span id="symbol">${unit==='USD'?'US$':'$'}</span><input name="amount" aria-label="Monto" autofocus required inputmode="decimal" maxlength="18" autocomplete="off"
         ${row && payments.fixed(row.id)?'readonly':''} value="${initial ? fmt.format(initial.cents/100) : ''}" placeholder="0,00"></div>
     </label>
+    <label>Moneda<select name="currency" ${linked?'disabled':''}>${options(['ARS','USD'],unit)}</select></label>
+    </div>
     <label>Concepto<input name="title" required maxlength="80" placeholder="Ej. Almuerzo" value="${esc(initial?.title || '')}"></label>
     <div class="pair">
-      <label>Categoría<select name="category">${options(categories,initial?.category || cat)}</select></label>
-      <label>Medio de pago<select name="method">${options(methods,initial?.method || filters.method)}</select></label>
+      <label>Categoría<select name="category">${options(categories,initial?.category || category || filters.category)}</select></label>
+      <label>Medio de pago<select name="method">${options(methods,initial?.method || method || filters.method)}</select></label>
+    </div>
+    <div class="pair quickAdd">
+      <button class="text" type="button" data-act="addLabel" data-value="category">${icon('plus',14)} Nueva categoría</button>
+      <button class="text" type="button" data-act="addLabel" data-value="method">${icon('plus',14)} Nuevo medio</button>
     </div>
     <label>Fecha<input type="date" name="date" required min="1900-01-01" max="2099-12-31" value="${row?.date || date}"></label>
     ${row ? `<div class="rowTools">
@@ -537,7 +628,7 @@ function expenseForm(row, preset='', copy=null) {
       <button class="danger" type="button" data-act="remove" data-value="${row.id}">${icon('trash',16)} Eliminar gasto</button>
     </div>` : '<label class="again"><input type="checkbox" name="again"> Guardar y cargar otro</label><span role="status" id="saved"></span>'}
     `, row ? 'Guardar cambios' : 'Guardar gasto', async form => {
-    const item = {title:form.title.trim(),cents:parseAmount(form.amount),method:form.method,category:form.category,date:form.date}
+    const item = {currency:form.currency || 'ARS',title:form.title.trim(),cents:parseAmount(form.amount),method:form.method,category:form.category,date:form.date}
     const error = validate(item)
     if (error) throw new Error(error)
     if (row && payments.linked(row.id) && item.date > dateKey()) throw new Error('La fecha de pago no puede ser futura.')
@@ -549,6 +640,8 @@ function expenseForm(row, preset='', copy=null) {
       return true
     }
   })
+  const unitField = modal.querySelector('[name=currency]')
+  unitField.onchange = ()=>{ $('#symbol').textContent = unitField.value==='USD'?'US$':'$' }
   if (copy) modal.querySelector('[name="amount"]').select()
 }
 
@@ -588,6 +681,22 @@ const payments = paymentTools({
 
 const actions = {
   ...payments.actions,
+  switchCurrency:()=>{
+    currency = currency==='ARS'?'USD':'ARS'
+    if (page()==='pagos') history.pushState(null,'','#resumen')
+    setMonth(month)
+  },
+  addLabel:kind=>labelForm(kind),
+  editLabel:value=>labelForm(value.split(':')[0],value.slice(value.indexOf(':')+1)),
+  methods:()=>{
+    history.pushState(null,'','#categorias')
+    render()
+    $('#methods button').focus()
+    $('#methods').scrollIntoView({block:'start'})
+  },
+  method:name=>drill('method',name),
+  newMethodExpense:name=>expenseForm(null,'',null,'',name),
+  newCategoryExpense:name=>expenseForm(null,'',null,name),
   reveal:()=>$('#privacy').click(),
   aligned:()=>{ fullMonths = false; render() },
   whole:()=>{ fullMonths = true; render() },
@@ -599,7 +708,7 @@ const actions = {
   },
   reportCSV:()=>{
     const report = getReport()
-    if (report?.ready && !hidden) downloadCSV(comparisonCSV(report),month+'-vs-'+reference)
+    if (report?.ready && !hidden) downloadCSV(comparisonCSV(report),month+'-vs-'+reference+'-'+currency)
   },
   budget:budgetForm,
   previousLimit:()=>{
@@ -658,7 +767,7 @@ const actions = {
   export:()=>{
     const data = matches()
     if (!data.length) return notice('No hay gastos para exportar')
-    downloadCSV(csv(data),month)
+    downloadCSV(csv(data),month+'-'+currency)
   }
 }
 
@@ -681,7 +790,7 @@ document.addEventListener('click',e=>{
   actions[btn.dataset.act](btn.dataset.value)
 })
 document.addEventListener('keydown',e=>{
-  if (modal.open || busy || e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('main').hidden
+  if (modal.open || editor.open || busy || e.repeat || e.ctrlKey || e.metaKey || e.altKey || $('main').hidden
     || e.target.matches('input,textarea,select,[contenteditable]')) return
   if (e.key.toLowerCase() === 'n') {
     e.preventDefault()
@@ -699,8 +808,10 @@ theme()
 try {
   if (demo) {
     rows = example()
+    rows.unshift({id:Math.max(...rows.map(r=>r.id))+1,date:dateKey(),title:'Libro digital',category:'Educación',method:'Crédito',currency:'USD',cents:1299})
     budgets.set(month,55000000)
   } else {
+    useCatalog(await api('GET','',undefined,'catalog'))
     const limits = await api('GET','',undefined,'budgets')
     budgets = new Map(limits.map(b=>[b.month,b.cents]))
   }

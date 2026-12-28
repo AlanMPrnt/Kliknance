@@ -358,3 +358,43 @@ aside .heading {padding-top:21px;border-top:1px solid var(--line)}
   .changes .tile svg {width:17px}
   .paired {padding:14px}
 }
+
+/* Currency and personal lists */
+#otherCurrency {
+  margin-top:10px;padding:5px 10px;border:1px solid color-mix(in srgb,currentColor 23%,transparent);
+  border-radius:18px;font-variant-numeric:tabular-nums;font-size:14px;font-weight:600
+}
+#otherCurrency:hover {background:#ffffff28}
+.dollars aside .heading {padding-top:0;border:0}
+.moneyFields {display:grid;grid-template-columns:minmax(0,1fr) 90px;gap:12px}
+.moneyFields select,.moneyFields .amount {height:56px}
+.moneyFields select {font-weight:650}
+#symbol {font-size:20px;color:var(--soft)}
+.quickAdd {margin:-10px 0 14px}
+.quickAdd button,.catalogGrid .text,.manageMethods {font-size:13px;gap:4px;min-height:32px}
+.quickAdd button {justify-content:flex-start}
+.manageMethods {margin:0 0 18px}
+.catalogGrid {display:grid;grid-template-columns:minmax(0,1.6fr) minmax(330px,1fr);gap:5%}
+.catalogGrid section {min-width:0;scroll-margin-top:20px}
+.catalogRow {display:flex;align-items:center;border-bottom:1px solid var(--line);gap:8px}
+.catalogRow .category {min-width:0;border:0}
+.catalogRow .bar {width:24%;flex-shrink:2}
+.catalogRow .plain {color:var(--soft);flex:none}
+.catalogRow .plain:hover {color:var(--link)}
+.catalogRow b,.legend b,.entry b {white-space:nowrap}
+.catalogRow .concept,.legend span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.catalogRow .concept {flex:1}
+.catalogRow .concept strong {display:block;text-overflow:ellipsis;overflow:hidden}
+@media(max-width:880px) {
+  .catalogGrid {grid-template-columns:1fr;gap:32px}
+}
+@media(max-width:540px) {
+  .catalogRow .bar {display:none}
+  .catalogRow .category,.catalogRow {gap:6px}
+  .catalogRow b,.quickAdd button {font-size:12px}
+  .moneyFields {grid-template-columns:minmax(0,1fr) 76px;gap:8px}
+  .moneyFields .amount {padding:2px 8px;gap:5px}
+  .moneyFields .amount input {font-size:22px;padding-right:0}
+  #symbol {font-size:16px}
+  #otherCurrency {font-size:13px}
+}

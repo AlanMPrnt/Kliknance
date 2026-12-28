@@ -77,7 +77,7 @@ export function paymentTools(ctx) {
     const original = find(id)
     const locked = !!original && hasPayments(original.id)
     const first = ctx.month === dateKey().slice(0,7) ? dateKey() : ctx.month+'-01'
-    const current = original || {kind:'recurring',title:'',date:first,category:'Servicios',method:'Débito',interval:1}
+    const current = original || {kind:'recurring',title:'',date:first,category:categories[5],method:methods[0],interval:1}
     dialog(original ? 'Editar plan' : 'Programar pago',`
       <div class="pair">
         <label>Tipo<select name="kind" ${locked?'disabled':''}>
@@ -141,8 +141,8 @@ export function paymentTools(ctx) {
     fields.kind.onchange = () => {
       if (!original) {
         const split = fields.kind.value === 'installments'
-        if (!chosen.has('category')) fields.category.value = split ? 'Compras' : current.category
-        if (!chosen.has('method')) fields.method.value = split ? 'Crédito' : current.method
+        if (!chosen.has('category')) fields.category.value = split ? categories[3] : current.category
+        if (!chosen.has('method')) fields.method.value = split ? methods[1] : current.method
       }
       preview()
     }
@@ -202,7 +202,7 @@ export function paymentTools(ctx) {
       <button class="dueInfo" data-act="plan" data-value="${plan.id}" title="Editar plan">
         <span class="dateTile ${late?'urgent':''}"><b>${due.slice(-2)}</b>${monthName(due.slice(0,7)).slice(0,3)}</span>
         <span class="concept"><strong>${esc(plan.title)}</strong>
-          <small class="${late?'urgent':''}">${label}${late || expense?' · '+detail(item):' · '+plan.method}</small>
+          <small class="${late?'urgent':''}">${label}${late || expense?' · '+detail(item):' · '+esc(plan.method)}</small>
         </span>
       </button>
       <b>${compact(expense?.cents ?? cents)}</b>
@@ -245,7 +245,8 @@ export function paymentTools(ctx) {
     const prompt = oldest && oldest < ctx.month && !managing ?
       `<button class="priorMonth" data-act="dueMonth" data-value="${oldest}">${icon('calendar',17)} Hay pagos pendientes en ${monthName(oldest).toLowerCase()} ${icon('arrow',15)}</button>` : ''
     const head = `<div class="heading paymentHead"><h2>Pagos</h2>
-      <button class="primary" data-act="plan">${icon('plus',18)} Programar pago</button></div>`
+      <button class="primary" data-act="plan">${icon('plus',18)} Programar pago</button></div>
+      <button class="text manageMethods" data-act="methods">Medios de pago ${icon('arrow',16)}</button>`
     if (!plans.length) return head+`<section class="empty planEmpty">${icon('calendar',34)}
       <h3>Organizá tus próximos vencimientos</h3>
       <p>Agregá un gasto fijo, una suscripción o una compra en cuotas. Cada pago se suma al resumen cuando lo registrás.</p>
@@ -267,7 +268,7 @@ export function paymentTools(ctx) {
 
   function dayView(date) {
     const pending = ledger(ctx.month).pending.filter(p=>p.due === date)
-    const expenses = ctx.rows.filter(r=>r.date===date)
+    const expenses = ctx.rows.filter(r=>r.date===date && (r.currency ?? 'ARS')==='ARS')
     dialog(shortDate(date),`
       <h3 class="dueHead">Pendientes<b>${compact(sum(pending))}</b></h3>
       ${pending.map(paymentRow).join('')}
@@ -277,6 +278,9 @@ export function paymentTools(ctx) {
   }
 
   return {
+    rename(kind,previous,name) {
+      for (const plan of plans) if (plan[kind] === previous) plan[kind] = name
+    },
     fixed:id=>!!find(links.find(l=>l.expenseId===id)?.planId)?.count,
     load, markDeleted, ledger, view, overview, linked:id=>links.some(l=>l.expenseId===id),
     actions: {

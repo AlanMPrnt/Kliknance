@@ -18,9 +18,11 @@ Try the [interactive example](http://127.0.0.1:4317/?demo) while the server is r
 
 ## Using the tracker
 
-- Enter a positive amount in ARS, a description, a category, a payment method and a date. Both `1.234,56` and `1234.56` work. A single dot before three digits is a thousands separator.
+- Enter a positive amount in ARS or USD, a description, a category, a payment method and a date. Both `1.234,56` and `1234.56` work. A single dot before three digits is a thousands separator.
 - Select a row to edit or delete it. Use the arrows or the month name to change periods.
 - The summary always shows the full month. The daily average divides the total by elapsed calendar days for the current month and by the month length otherwise.
+- Choose **Moneda** when recording an expense. The summary shows separate ARS and USD totals. Select the smaller total to switch the calendar, movements, category breakdown, comparisons and CSV exports. Existing expenses remain in ARS. There is no exchange rate or conversion.
+- **Categorías** lets you add and rename categories and payment methods. A rename also updates past expenses and scheduled plans. Use nicknames for payment methods, without card numbers or credentials. You can add either option directly in **Nuevo gasto**.
 - Choose a day or category to narrow the list. Search ignores accents and capitalization. CSV exports include the visible results with full amounts, even when display privacy is enabled.
 - The sun and moon switch themes. The eye masks amounts on the overview. Display preferences stay in browser storage.
 
@@ -50,7 +52,7 @@ Open **Comparar** or [try the demo with four months of expenses](http://127.0.0.
 - **Mismos días** compares the current month through today with the same date range in the reference month. If the reference month is shorter, both periods stop on its last day. The landscape keeps showing the entire selected month.
 - **Mes completo** includes every recorded expense in each month, including future entries. Completed months always use this option.
 - Move over the chart or focus it and press the arrow keys to inspect cumulative totals. The solid line represents the selected month. The dashed line represents the reference month.
-- Differences use nominal ARS and subtract the reference amount from the selected amount. A positive difference means spending rose. No change is calculated if a period has no records.
+- Differences use the selected currency and subtract the reference amount from the selected amount. A positive difference means spending rose. No change is calculated if a period has no records.
 - Expand a category to inspect or edit its expenses. The comparison CSV contains category totals, date ranges and differences, without individual transaction titles.
 
 ## Data and privacy
@@ -67,4 +69,4 @@ node --test
 
 The server uses Node's built-in HTTP and SQLite modules. The browser loads native JavaScript modules and renders the landscape on canvas. Amounts are stored as integer cents and dates as local calendar dates. The integration tests use isolated temporary databases.
 
-Version 0.4 tracks expenses, scheduled payments and optional spending limits in ARS only. There is no income ledger, bank connection, account sync or analytics service.
+Expenses support ARS and USD. Scheduled payments and monthly limits use ARS. There is no income ledger, bank connection, account sync or analytics service.

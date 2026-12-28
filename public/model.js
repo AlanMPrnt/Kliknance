@@ -4,6 +4,20 @@ export const categories = [
 ]
 export const methods = ['Débito', 'Crédito', 'Efectivo', 'Transferencia', 'Billetera virtual', 'Otro']
 
+export const catalog = { category:categories, method:methods }
+
+export function catalogError(lists,kind,previous,name) {
+  if (!['category','method'].includes(kind)) return 'Lista desconocida.'
+  const list = lists[kind]
+  if (previous !== undefined && !list.includes(previous)) return 'La lista cambió. Actualizá la página.'
+  if (typeof name !== 'string' || !name || name.length>36 || name!==name.trim() ||
+    /[\p{Cc}\p{Cf}]/u.test(name) || !/^[\p{L}\p{N}]/u.test(name))
+    return 'Usá entre 1 y 36 caracteres y empezá con una letra o un número.'
+  if (list.some(n=>n!==previous && n.localeCompare(name,'es-AR',{sensitivity:'base'})===0))
+    return 'Ya hay una opción con ese nombre.'
+  return ''
+}
+
 export function parseAmount(value) {
   // Accept Argentine grouping and decimal commas, plus an ungrouped decimal point.
   const raw = value.trim()
@@ -19,15 +33,24 @@ export function amountError(cents) {
     ? '' : 'Ingresá un monto entre $ 0,01 y $ 999.999.999,99.'
 }
 
-export function validate(row) {
+export function currencyOf(row) {
+  return row.currency === undefined ? 'ARS' : row.currency
+}
+
+export function inCurrency(rows, currency) {
+  return rows.filter(row => currencyOf(row) === currency)
+}
+
+export function validate(row, lists=catalog) {
   if (!row || typeof row.title !== 'string' || !row.title.trim() || row.title.length > 80)
     return 'Escribí un concepto de hasta 80 caracteres.'
+  if (!['ARS','USD'].includes(currencyOf(row))) return 'Elegí ARS o USD.'
   const error = amountError(row.cents)
   if (error) return error
   if (typeof row.date !== 'string' || !/^(19|20)\d\d-\d\d-\d\d$/.test(row.date)
     || isNaN(Date.parse(row.date)) || new Date(row.date).toISOString().slice(0, 10) !== row.date)
     return 'Revisá la fecha del gasto.'
-  if (!categories.includes(row.category) || !methods.includes(row.method))
+  if (!lists.category.includes(row.category) || !lists.method.includes(row.method))
     return 'Elegí una categoría y un medio de pago.'
   return ''
 }
@@ -97,16 +120,19 @@ export function recentExpenses(rows, count = 3) {
 }
 
 export function csv(rows) {
+  const currency = rows.length ? currencyOf(rows[0]) : 'ARS'
+  if (rows.some(r=>currencyOf(r)!==currency)) throw new Error('Exportá una moneda por vez.')
   const field = x => '"' + String(x).replaceAll('"', '""') + '"'
   const lines = rows.map(r => [
     r.date, /^[\s]*[=+@-]/.test(r.title) ? "'" + r.title : r.title,
     r.category, r.method, (r.cents / 100).toFixed(2).replace('.', ',')
   ].map(field).join(';'))
-  return '\uFEFFFecha;Concepto;Categoría;Medio de pago;Monto ARS\r\n' + lines.join('\r\n')
+  return '\uFEFFFecha;Concepto;Categoría;Medio de pago;Monto ' + currency + '\r\n' + lines.join('\r\n')
 }
 
 // Compare like periods during the current month, and whole months after closing.
-export function compareMonths(rows, month, reference, today = dateKey(), full = false) {
+export function compareMonths(rows, month, reference, today = dateKey(), full = false, currency = 'ARS') {
+  rows = inCurrency(rows,currency)
   const current = today.slice(0,7)
   const partial = !full && month === current
   const cutoff = partial ? Math.min(Number(today.slice(-2)),daysIn(reference)) : null
@@ -124,7 +150,7 @@ export function compareMonths(rows, month, reference, today = dateKey(), full = 
     const amount = sum(left), before = sum(right)
     return { name, index, left, right, amount, before, diff:amount-before }
   }).filter(p=>p.amount || p.before).sort((p,q)=>Math.abs(q.diff)-Math.abs(p.diff) || q.amount-p.amount)
-  return { a, b, partial, ready, parts, delta: ready ? a.total-b.total : null }
+  return { a, b, currency, partial, ready, parts, delta: ready ? a.total-b.total : null }
 }
 
 export function comparisonCSV(report) {
@@ -132,9 +158,9 @@ export function comparisonCSV(report) {
   const label = p => p.key + ' (1-' + p.days + ')'
   const {a,b,parts,delta} = report
   if (!report.ready) return ''
-  const lines = parts.map(p=>[p.name,format(p.amount),format(p.before),format(p.diff)])
+  const lines = parts.map(p=>['"'+p.name.replaceAll('"','""')+'"',format(p.amount),format(p.before),format(p.diff)])
   return '\uFEFF' + [
-    ['Categoría',label(a)+' ARS',label(b)+' ARS','Diferencia ARS'],
+    ['Categoría',label(a)+' '+report.currency,label(b)+' '+report.currency,'Diferencia '+report.currency],
     ...lines, ['Total',format(a.total),format(b.total),format(delta)]
   ].map(row=>row.join(';')).join('\r\n')
 }

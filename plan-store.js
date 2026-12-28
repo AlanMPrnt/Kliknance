@@ -1,7 +1,7 @@
 import { validatePlan, occurrence, lockedChange } from './public/schedules.js'
 import { dateKey, validate } from './public/model.js'
 
-export function planStore(db, list, add) {
+export function planStore(db, list, add, catalog) {
   db.exec(`PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS plans (
       id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, date TEXT NOT NULL,
@@ -33,18 +33,19 @@ export function planStore(db, list, add) {
     if (method === 'DELETE') {
       remove.run(id)
     } else if (route[2]) {
+      if (body?.currency !== undefined && body.currency !== 'ARS') return [400,'Los pagos programados se registran en pesos.']
       const item = occurrence(plan,body?.month)
       if (!item) return [400,'No hay un vencimiento para ese mes.']
       if (paid.get(id,body.month)) return [409,'Ya se registró este pago. Actualizá la página.']
       const expense = {title:plan.title,category:plan.category,method:body.method,date:body.date,cents:body.cents}
-      const error = validate(expense)
+      const error = validate(expense,catalog.snapshot())
       if (error) return [400,error]
       if (expense.date > dateKey()) return [400,'La fecha de pago no puede ser futura.']
       if (plan.count && item.cents !== expense.cents) return [400,'El monto debe coincidir con la cuota.']
-      const result = add.run(expense.date,expense.title,expense.cents,expense.category,expense.method)
+      const result = add.run(expense.date,expense.title,expense.cents,expense.category,expense.method,'ARS')
       link.run(id,body.month,result.lastInsertRowid)
     } else {
-      const error = validatePlan(body)
+      const error = validatePlan(body,catalog.snapshot())
       if (error) return [400,error]
       if (plan && linked.get(id) && lockedChange(plan,body)) return [409,'Ya hay pagos asociados. Conservá las fechas y las cuotas originales.']
       const values = [body.kind,body.date,body.title.trim(),body.cents,body.category,body.method,body.interval,body.count]

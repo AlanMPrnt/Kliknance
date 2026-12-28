@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -6,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { occurrence, monthlyPayments, validatePlan } from '../public/schedules.js'
 import { createApp } from '../server.js'
-import { compareMonths, comparisonCSV, budgetStatus, timeline, recentExpenses, parseAmount, validate, shiftMonth, sum, breakdown, csv } from '../public/model.js'
+import { inCurrency, compareMonths, comparisonCSV, budgetStatus, timeline, recentExpenses, parseAmount, validate, shiftMonth, sum, breakdown, csv } from '../public/model.js'
 
 const item = {title:'Café', cents:123456, date:'2024-02-29', category:'Comida', method:'Débito'}
 
@@ -60,7 +61,7 @@ test('Write, reopen, edit and delete a temporary expense',async t=>{
   const [added] = await (await app.request('POST',path,item)).json()
   await app.close()
   app = await start(file)
-  assert.deepEqual(await (await app.request('GET',path)).json(),[{...item,id:added.id}])
+  assert.deepEqual(await (await app.request('GET',path)).json(),[{...item,id:added.id,currency:'ARS'}])
   const route = path+'/'+added.id
   const [edited] = await (await app.request('PUT',route,{...item,cents:1})).json()
   assert.equal(edited.cents,1)
@@ -249,4 +250,93 @@ test('Changing a subscription or deleting a plan preserves posted expenses',asyn
   assert.deepEqual(removed.plans,[])
   assert.deepEqual(removed.links,[])
   assert.equal(removed.expenses[0].cents,payment.cents)
+})
+
+test('Old SQLite rows remain ARS and USD survive edits and restarts',async t=>{
+  const dir = mkdtempSync(join(tmpdir(),'kliknance-currency-'))
+  const file = join(dir,'test.sqlite')
+  const old = new DatabaseSync(file)
+  old.exec(`CREATE TABLE expenses (id INTEGER PRIMARY KEY AUTOINCREMENT,
+    date TEXT NOT NULL,title TEXT NOT NULL,cents INTEGER NOT NULL CHECK(cents>0),
+    category TEXT NOT NULL,method TEXT NOT NULL) STRICT;
+    INSERT INTO expenses VALUES(1,'2024-02-29','Café',123456,'Comida','Débito')`)
+  old.close()
+  let app = await start(file)
+  t.after(async()=>{ await app.close(); rmSync(dir,{recursive:true}) })
+  const path = '/api/expenses'
+  for (const currency of ['usd','EUR','',null,2])
+    assert.equal((await app.request('POST',path,{...item,currency})).status,400)
+  const usd = {...item,cents:1299,currency:'USD'}
+  const [created,prior] = await (await app.request('POST',path,usd)).json()
+  assert.deepEqual(prior,{...item,id:1,currency:'ARS'})
+  assert.deepEqual(created,{...usd,id:2})
+  await app.close()
+  app = await start(file)
+  const saved = await (await app.request('GET',path)).json()
+  assert.deepEqual(saved,[created,prior])
+  const [edited] = await (await app.request('PUT',path+'/2',{...item,cents:100})).json()
+  assert.equal(edited.currency,'USD')
+  const [converted] = await (await app.request('PUT',path+'/2',{...item,currency:'ARS'})).json()
+  assert.equal(converted.currency,'ARS')
+})
+
+test('Monthly totals, comparisons and exports stay in one currency',()=>{
+  const usd = {...item,currency:'USD',cents:199}
+  const data = [item,usd,{...usd,date:'2024-01-10',cents:120},{...item,date:'2024-01-10'}]
+  const dollars = inCurrency(data,'USD')
+  assert.equal(sum(dollars),319)
+  assert.equal(sum(inCurrency(data,'ARS')),item.cents*2)
+  const report = compareMonths(data,'2024-02','2024-01','2025-01-01',false,'USD')
+  assert.equal(report.delta,79)
+  assert.equal(report.a.total,199)
+  assert.equal(report.parts[0].amount,199)
+  assert.match(comparisonCSV(report),/Diferencia USD/)
+  assert.match(csv(dollars),/Monto USD/)
+  assert.throws(()=>csv(data),/una moneda/)
+})
+
+test('Custom names persist locally and a rename follows expenses, plans and payments',async t=>{
+  const dir = mkdtempSync(join(tmpdir(),'kliknance-catalog-'))
+  const file = join(dir,'test.sqlite')
+  let app = await start(file)
+  t.after(async()=>{ await app.close(); rmSync(dir,{recursive:true}) })
+  const save = async changes=>assert.equal((await app.request('POST','/api/catalog',changes)).status,200)
+  await save({kind:'category',name:'Mascotas'})
+  await save({kind:'method',name:'Visa personal'})
+  const custom = {category:'Mascotas',method:'Visa personal'}
+  assert.equal((await app.request('POST','/api/expenses',{...item,...custom,currency:'USD'})).status,200)
+  const state = await (await app.request('POST','/api/plans',{...plan,...custom})).json()
+  await save({kind:'category',previous:'Mascotas',name:'Veterinaria'})
+  await save({kind:'method',previous:'Visa personal',name:'Mi tarjeta'})
+  await app.close()
+  app = await start(file)
+  const lists = await (await app.request('GET','/api/catalog')).json()
+  assert.equal(lists.category.at(-1),'Veterinaria')
+  assert.equal(lists.method.at(-1),'Mi tarjeta')
+  assert(!lists.category.includes('Mascotas'))
+  assert.equal((await app.request('POST','/api/expenses',{...item,...custom})).status,400)
+  const path = '/api/plans/'+state.plans[0].id+'/pay'
+  assert.equal((await app.request('POST',path,{...payment,currency:'USD'})).status,400)
+  const after = await (await app.request('POST',path,{...payment,method:'Mi tarjeta'})).json()
+  assert.equal(after.expenses.length,2)
+  for (const row of [...after.plans,...after.expenses]) {
+    assert.equal(row.category,'Veterinaria')
+    assert.equal(row.method,'Mi tarjeta')
+  }
+  const paid = after.expenses.find(r=>r.id===after.links[0].expenseId)
+  assert.equal(paid.currency,'ARS')
+  assert.equal((await app.request('PUT','/api/expenses/'+paid.id,{...paid,currency:'USD'})).status,400)
+})
+
+test('Catalog rejects duplicates, unknown fields, unsafe names and cross-origin edits',async t=>{
+  const app = await start(':memory:')
+  t.after(app.close)
+  const path = '/api/catalog'
+  const initial = await (await app.request('GET',path)).json()
+  for (const row of [{kind:'method',name:'DEBITO'},{kind:'title',name:'Otro'},
+    {kind:'category',previous:'Comida',name:'hogar'},{kind:'method',previous:'Falta',name:'Tarjeta'},
+    ...['','=1',' Malo','A\nB','a'.repeat(37),null].map(name=>({kind:'category',name}))])
+    assert.equal((await app.request('POST',path,row)).status,400)
+  assert.equal((await app.request('POST',path,{kind:'method',name:'Visa'},'https://example.org')).status,403)
+  assert.deepEqual(await (await app.request('GET',path)).json(),initial)
 })

@@ -1,10 +1,11 @@
+import { catalogStore } from './catalog-store.js'
 import { createServer } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { planStore } from './plan-store.js'
-import { validate, amountError, dateKey } from './public/model.js'
+import { currencyOf, validate, amountError, dateKey } from './public/model.js'
 
 const root = new URL('./public/', import.meta.url)
 const types = {
@@ -26,15 +27,21 @@ export function createApp(filename) {
   CREATE TABLE IF NOT EXISTS budgets (
     month TEXT PRIMARY KEY, cents INTEGER NOT NULL CHECK(cents > 0)
   ) STRICT;`)
+  if (!db.prepare('PRAGMA table_info(expenses)').all().some(c=>c.name === 'currency')) {
+    db.exec(`ALTER TABLE expenses ADD COLUMN currency TEXT NOT NULL DEFAULT 'ARS'
+      CHECK(currency IN ('ARS','USD'))`)
+  }
   const budgets = db.prepare('SELECT month, cents FROM budgets ORDER BY month')
   const saveBudget = db.prepare(`INSERT INTO budgets(month, cents) VALUES (?, ?)
     ON CONFLICT(month) DO UPDATE SET cents=excluded.cents`)
   const removeBudget = db.prepare('DELETE FROM budgets WHERE month=?')
   const list = db.prepare('SELECT * FROM expenses ORDER BY date DESC, id DESC')
-  const add = db.prepare('INSERT INTO expenses (date,title,cents,category,method) VALUES (?,?,?,?,?)')
-  const edit = db.prepare('UPDATE expenses SET date=?,title=?,cents=?,category=?,method=? WHERE id=?')
+  const existing = db.prepare('SELECT currency FROM expenses WHERE id=?')
+  const createExpense = db.prepare('INSERT INTO expenses (date,title,cents,category,method,currency) VALUES (?,?,?,?,?,?)')
+  const edit = db.prepare('UPDATE expenses SET date=?,title=?,cents=?,category=?,method=?,currency=? WHERE id=?')
   const remove = db.prepare('DELETE FROM expenses WHERE id=?')
-  const schedules = planStore(db,list,add)
+  const catalog = catalogStore(db)
+  const schedules = planStore(db,list,createExpense,catalog)
   const server = createServer(async (req, res) => {
     const host = '127.0.0.1:' + server.address().port
     res.setHeader('Cache-Control', 'no-store')
@@ -59,11 +66,13 @@ export function createApp(filename) {
       if (path === '/api/expenses' && method === 'GET') return send(200, list.all())
       if (path === '/api/budgets' && method === 'GET') return send(200, budgets.all())
       if (path === '/api/plans' && method === 'GET') return send(200,schedules.snapshot())
+      if (path === '/api/catalog' && method === 'GET') return send(200,catalog.snapshot())
+      const catalogWrite = path === '/api/catalog' && method === 'POST'
       const route = path.match(/^\/api\/plans(?:\/([1-9]\d{0,14})(\/pay)?)?$/)
       const planRequest = route && (route[1] && !route[2] ? ['PUT','DELETE'].includes(method) : method === 'POST')
       const period = path.match(/^\/api\/budgets\/((?:19|20)\d\d-(?:0[1-9]|1[0-2]))$/)?.[1]
       const match = path.match(/^\/api\/expenses\/(\d+)$/)
-      if (!planRequest && !((match || period) && ['PUT', 'DELETE'].includes(method)) && !(path === '/api/expenses' && method === 'POST'))
+      if (!catalogWrite && !planRequest && !((match || period) && ['PUT', 'DELETE'].includes(method)) && !(path === '/api/expenses' && method === 'POST'))
         return send(404, 'Ruta desconocida.')
       if (headers.origin !== 'http://' + host || headers['content-type'] !== 'application/json')
         return send(403, 'Solicitud no permitida.')
@@ -85,6 +94,7 @@ export function createApp(filename) {
         }
         let row
         try { row = JSON.parse(body) } catch { return send(400, 'JSON inválido.') }
+        if (catalogWrite) return send(...catalog.save(row ?? {}))
         if (planRequest) return send(...schedules.transact(method,route,row))
         if (period) {
           const error = amountError(row?.cents)
@@ -92,15 +102,19 @@ export function createApp(filename) {
           saveBudget.run(period, row.cents)
           return send(200, budgets.all())
         }
-        const error = validate(row)
+        // Older clients omit currency. An edit must not silently convert USD to ARS.
+        if (match && row && typeof row === 'object' && row.currency === undefined)
+          row.currency = existing.get(id)?.currency
+        const error = validate(row,catalog.snapshot())
         if (error) return send(400, error)
         if (match && schedules.linked(id)) {
+          if (currencyOf(row) !== 'ARS') return send(400,'Los pagos programados se registran en pesos.')
           if (row.date > dateKey()) return send(400,'La fecha de pago no puede ser futura.')
           const fixed = schedules.fixedAmount(id)
           if (fixed && row.cents !== fixed) return send(400,'El importe de una cuota es fijo.')
         }
-        const values = [row.date, row.title.trim(), row.cents, row.category, row.method]
-        result = match ? edit.run(...values, id) : add.run(...values)
+        const values = [row.date, row.title.trim(), row.cents, row.category, row.method, currencyOf(row)]
+        result = match ? edit.run(...values, id) : createExpense.run(...values)
       }
       if (!result.changes) return send(404, 'El gasto ya no existe. Actualizá la página.')
       send(200, list.all())

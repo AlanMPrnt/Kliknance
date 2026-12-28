@@ -2,8 +2,9 @@ import { validate, daysIn, shiftMonth, sum } from './model.js'
 
 export const kinds = { recurring:'Gasto fijo', subscription:'Suscripción', installments:'Compra en cuotas' }
 
-export function validatePlan(plan) {
-  const error = validate(plan)
+export function validatePlan(plan, lists) {
+  if (plan?.currency !== undefined && plan.currency !== 'ARS') return 'Los planes se registran en pesos.'
+  const error = validate(plan, lists)
   if (error) return error
   if (typeof plan.kind !== 'string' || !Object.hasOwn(kinds,plan.kind)) return 'Elegí un tipo de pago.'
   if (![1,12].includes(plan.interval)) return 'Elegí una frecuencia mensual o anual.'
