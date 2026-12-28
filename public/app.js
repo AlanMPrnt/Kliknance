@@ -276,16 +276,18 @@ function budgetPanel(spent) {
       <button class="text" data-act="budget">${icon('target',18)} Definir límite mensual</button>
     </section>`
   }
+  const heading = `<div class="heading"><h2>Presupuesto</h2>${buttons('budget','Editar presupuesto','edit')}</div>`
+  if (hidden) return `<section class="budget">${heading}<p>El progreso está oculto junto con los importes.</p></section>`
   const {balance, progress, perDay, days} = budgetStatus(limit, spent, month)
   let message = 'El mes terminó'
   if (balance < 0) message = 'Superaste el límite mensual'
   else if (!balance) message = 'Alcanzaste el límite mensual'
   else if (days) message = compact(perDay) + ' por día · ' + days + (days === 1 ? ' día restante' : ' días restantes')
   return `<section class="budget ${balance < 0 ? 'over' : ''}">
-    <div class="heading"><h2>Presupuesto</h2>${buttons('budget','Editar presupuesto','edit')}</div>
+    ${heading}
     <div class="balance"><strong>${compact(Math.abs(balance))}</strong> ${balance < 0 ? 'de exceso' : days ? 'disponibles' : 'sin gastar'}</div>
-    <div class="gauge" aria-hidden="true"><i style="width:${hidden ? 0 : Math.min(100, progress)}%"></i></div>
-    <div class="limit"><span>${hidden ? '' : progress.toLocaleString('es-AR',{maximumFractionDigits:1})+'% usado'}</span><span>Límite ${compact(limit)}</span></div>
+    <div class="gauge" aria-hidden="true"><i style="width:${Math.min(100, progress)}%"></i></div>
+    <div class="limit"><span>${progress.toLocaleString('es-AR',{maximumFractionDigits:1})+'% usado'}</span><span>Límite ${compact(limit)}</span></div>
     <p>${message}</p>
   </section>`
 }
@@ -418,8 +420,19 @@ function results() {
     </section>`).join('')
 }
 
+// In privacy mode the catalog order stays stable even if amounts change.
+function categoryParts(data) {
+  const parts = breakdown(data)
+  return hidden ? parts.sort((a,b)=>a.index-b.index) : parts
+}
+
 function distribution(data) {
-  const parts = breakdown(data), total = sum(data)
+  const parts = categoryParts(data)
+  if (hidden) return parts.map(p =>
+    `<button class="legend c${p.index%9}" data-act="category" data-value="${esc(p.name)}">
+       <i></i><span>${esc(p.name)}</span><b>${plural(p.count)}</b>
+     </button>`).join('')
+  const total = sum(data)
   let ticks = '', index = 0, limit = parts[0]?.total || 0
   for (let i = 0; i < 100; i++) {
     while ((i+.5)*total/100 > limit && index < parts.length-1) limit += parts[++index].total
@@ -435,7 +448,7 @@ function distribution(data) {
 }
 
 function categoryPage(data) {
-  const parts = breakdown(data), total = sum(data)
+  const parts = categoryParts(data), total = sum(data)
   const edit = (kind,name) => `<button class="plain" data-act="editLabel" data-value="${kind}:${esc(name)}"
     title="Editar ${esc(name)}" aria-label="Editar ${esc(name)}">${icon('edit',16)}</button>`
   const add = (kind,label) => `<button class="text" data-act="addLabel" data-value="${kind}">${icon('plus',16)}${label}</button>`
@@ -445,7 +458,7 @@ function categoryPage(data) {
     ${[...parts,...unused].map(p=>`<div class="catalogRow">
       <button class="category c${p.index%9}" data-act="${p.count ? 'category' : 'newCategoryExpense'}" data-value="${esc(p.name)}">
         ${tile(p.index)}<span class="concept"><strong>${esc(p.name)}</strong><small>${plural(p.count)}</small></span>
-        <span class="bar"><i style="width:${total ? p.total*100/total : 0}%"></i></span>
+        ${hidden ? '' : `<span class="bar"><i style="width:${total ? p.total*100/total : 0}%"></i></span>`}
         <b>${money(p.total)}</b>
       </button>${edit('category',p.name)}</div>`).join('')}
   </section><section id="methods">
@@ -519,17 +532,20 @@ function calendar(data) {
   const start = (new Date(month+'-01T12:00:00').getDay()+6)%7
   const pending = currency==='ARS' ? Object.groupBy(payments.ledger(month).pending,p=>p.due) : {}
   const map = Object.groupBy(data,r=>r.date)
-  const max = Math.max(1,...Object.values(map).map(sum))
+  const max = hidden ? 1 : Math.max(1,...Object.values(map).map(sum))
   let html = '<div class="heading"><h2>Calendario</h2><span>Elegí un día para ver o cargar gastos</span></div><div class="calendar">'
   html += ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'].map(d=>'<span>'+d+'</span>').join('')
   html += '<i></i>'.repeat(start)
   for (let i=1;i<=lastDay();i++) {
     const date = month+'-'+String(i).padStart(2,'0')
-    const total = sum(map[date] || [])
+    const items = map[date] || []
+    const total = sum(items)
+    const heat = !items.length ? 0 : hidden ? 12 : 6+total*24/max
+    const label = hidden ? plural(items.length) : money(total)
     const dues = pending[date]?.length
     html += `<button data-act="${dues ? 'dayView' : total ? 'day' : 'new'}" data-value="${date}" class="${date===dateKey() ? 'today' : ''}"
-      aria-label="${dayName(date)} · ${total ? money(total) : dues ? 'Sin gastos' : 'Nuevo gasto'}${dues?' · '+dues+' por pagar':''}" style="--heat:${total ? 6+total*24/max : 0}%">
-      <span>${i}${dues ? '<i class="dueMark"></i>' : ''}</span>${total ? '<small>'+compact(total)+'</small>' : ''}</button>`
+      aria-label="${dayName(date)} · ${total ? label : dues ? 'Sin gastos' : 'Nuevo gasto'}${dues?' · '+dues+' por pagar':''}" style="--heat:${heat}%">
+      <span>${i}${dues ? '<i class="dueMark"></i>' : ''}</span>${total ? '<small>'+(hidden ? label : compact(total))+'</small>' : ''}</button>`
   }
   return html+'</div>' + (Object.keys(pending).length ? '<p class="dueKey"><i class="dueMark"></i> Pago pendiente · Elegí el día para ver el detalle.</p>' : '')
 }
