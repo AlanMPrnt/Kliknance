@@ -37,6 +37,17 @@ export function currencyOf(row) {
   return row.currency === undefined ? 'ARS' : row.currency
 }
 
+const concepts = new Intl.Collator('es-AR',{sensitivity:'base'})
+const cleanConcept = title => title.trim().replace(/\s+/g,' ')
+
+// The API and demo both supply newest IDs first for a given day.
+export function possibleDuplicate(rows, item) {
+  if (currencyOf(item)!=='ARS') return
+  const title = cleanConcept(item.title)
+  return rows.find(r=>r.date===item.date && r.cents===item.cents && currencyOf(r)==='ARS' &&
+    concepts.compare(cleanConcept(r.title),title)===0)
+}
+
 export function inCurrency(rows, currency) {
   return rows.filter(row => currencyOf(row) === currency)
 }
