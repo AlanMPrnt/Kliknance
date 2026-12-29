@@ -340,3 +340,54 @@ test('Catalog rejects duplicates, unknown fields, unsafe names and cross-origin 
   assert.equal((await app.request('POST',path,{kind:'method',name:'Visa'},'https://example.org')).status,403)
   assert.deepEqual(await (await app.request('GET',path)).json(),initial)
 })
+
+test('Manual ARS entries warn before repeating a purchase, even from a different category or method',async t=>{
+  const app = await start(':memory:')
+  t.after(app.close)
+  const path = '/api/expenses'
+  const original = {...item,title:'Café y medialunas'}
+  const [saved] = await (await app.request('POST',path,original)).json()
+  const repeated = {...item,title:'  CAFE   Y MEDIALUNAS ',category:'Otros',method:'Efectivo',
+    currency:'ARS',checkDuplicate:true}
+  const conflict = await app.request('POST',path,repeated)
+  assert.equal(conflict.status,409)
+  assert.deepEqual((await conflict.json()).duplicate,{id:saved.id,method:item.method,category:item.category})
+  assert.equal((await (await app.request('GET',path)).json()).length,1)
+  const confirmed = {...repeated,confirmedDuplicateId:saved.id}
+  const result = await app.request('POST',path,confirmed)
+  assert.equal(result.status,200)
+  const rows = await result.json()
+  assert.equal(rows.length,2)
+  assert.equal(rows[0].method,'Efectivo')
+  assert.equal(rows[0].checkDuplicate,undefined)
+  const stale = await app.request('POST',path,confirmed)
+  assert.equal(stale.status,409)
+  assert.equal((await stale.json()).duplicate.id,rows[0].id)
+})
+
+test('The warning respects dates, cents, Spanish spelling, currencies and existing clients',async t=>{
+  const app = await start(':memory:')
+  t.after(app.close)
+  const path = '/api/expenses'
+  const input = {...item,title:'Seña',currency:'ARS',checkDuplicate:true}
+  for (const change of [{currency:'USD'},{},{cents:item.cents+1},{date:'2024-02-28'},
+    {title:'Sena'},{title:'Seña 2'},{currency:'USD'},{checkDuplicate:undefined}]) {
+    assert.equal((await app.request('POST',path,{...input,...change})).status,200)
+  }
+  assert.equal((await app.request('POST',path,{...input,title:'SEN\u0303A'})).status,409)
+  assert.equal((await app.request('PUT',path+'/2',input)).status,200)
+  assert.equal((await app.request('POST',path,{...input,method:'Desconocido'})).status,400)
+  assert.equal((await app.request('POST',path,input,'https://example.org')).status,403)
+})
+
+test('Two tabs submitting the same ARS purchase get one save and one warning',async t=>{
+  const app = await start(':memory:')
+  t.after(app.close)
+  const path = '/api/expenses'
+  const responses = await Promise.all([1,2].map(()=>app.request('POST',path,{...item,checkDuplicate:true})))
+  assert.deepEqual(responses.map(r=>r.status).sort(),[200,409])
+  const rows = await (await app.request('GET',path)).json()
+  assert.equal(rows.length,1)
+  assert.equal((await app.request('DELETE',path+'/'+rows[0].id)).status,200)
+  assert.equal((await app.request('POST',path,{...item,checkDuplicate:true})).status,200)
+})

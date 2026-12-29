@@ -5,7 +5,7 @@ import { readFileSync, mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { planStore } from './plan-store.js'
-import { currencyOf, validate, amountError, dateKey } from './public/model.js'
+import { currencyOf, possibleDuplicate, validate, amountError, dateKey } from './public/model.js'
 
 const root = new URL('./public/', import.meta.url)
 const types = {
@@ -38,6 +38,25 @@ export function createApp(filename) {
   const list = db.prepare('SELECT * FROM expenses ORDER BY date DESC, id DESC')
   const existing = db.prepare('SELECT currency FROM expenses WHERE id=?')
   const createExpense = db.prepare('INSERT INTO expenses (date,title,cents,category,method,currency) VALUES (?,?,?,?,?,?)')
+  const candidates = db.prepare(`SELECT * FROM expenses
+    WHERE date=? AND cents=? AND currency='ARS' ORDER BY id DESC`)
+  function checkedInsert(row,values) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const match = possibleDuplicate(candidates.all(row.date,row.cents),row)
+      if (match && match.id!==row.confirmedDuplicateId) {
+        db.exec('ROLLBACK')
+        const {id,category,method} = match
+        return [409,{duplicate:{id,category,method}}]
+      }
+      createExpense.run(...values)
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+    return [200,list.all()]
+  }
   const edit = db.prepare('UPDATE expenses SET date=?,title=?,cents=?,category=?,method=?,currency=? WHERE id=?')
   const remove = db.prepare('DELETE FROM expenses WHERE id=?')
   const catalog = catalogStore(db)
@@ -114,6 +133,8 @@ export function createApp(filename) {
           if (fixed && row.cents !== fixed) return send(400,'El importe de una cuota es fijo.')
         }
         const values = [row.date, row.title.trim(), row.cents, row.category, row.method, currencyOf(row)]
+        if (!match && row.checkDuplicate===true && currencyOf(row)==='ARS')
+          return send(...checkedInsert(row,values))
         result = match ? edit.run(...values, id) : createExpense.run(...values)
       }
       if (!result.changes) return send(404, 'El gasto ya no existe. Actualizá la página.')

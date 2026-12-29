@@ -1,5 +1,5 @@
 import { paymentTools } from './payments.js'
-import { catalog, catalogError, currencyOf, inCurrency, categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
+import { catalog, catalogError, possibleDuplicate, currencyOf, inCurrency, categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
 import { paint } from './landscape.js'
 import { icon } from './icons.js'
 import { example } from './demo.js'
@@ -502,7 +502,7 @@ function labelForm(kind,previous) {
       if (modal.open) {
         const field = modal.querySelector('select[name="'+kind+'"]')
         field.innerHTML = options(catalog[kind],name)
-        field.dispatchEvent(new Event('change'))
+        field.dispatchEvent(new Event('change',{bubbles:true}))
       }
       editor.close()
       render()
@@ -565,17 +565,25 @@ async function api(method='GET', id='', row, collection='expenses') {
     method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(row)
   })
   const result = await response.json()
+  if (response.status===409 && result?.duplicate) return result
   if (!response.ok) throw new Error(result)
   return result
 }
 
-async function change(method, id, row) {
+async function change(method, id, row, confirmedDuplicateId) {
+  const check = method==='POST' && currencyOf(row)==='ARS'
   if (demo) {
+    if (check) {
+      const match = possibleDuplicate(rows,row)
+      if (match && match.id!==confirmedDuplicateId) return match
+    }
     rows = rows.filter(r=>r.id !== id)
     if (row) rows.push({...row,id:id || Math.max(0,...rows.map(r=>r.id))+1})
     rows.sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id)
   } else {
-    rows = await api(method,id,row)
+    const result = await api(method,id,check ? {...row,checkDuplicate:true,confirmedDuplicateId} : row)
+    if (result.duplicate) return result.duplicate
+    rows = result
   }
   if (method === 'DELETE') payments.markDeleted(id)
   if (row && currencyOf(row)!==currency) {
@@ -603,6 +611,7 @@ function expenseForm(row, preset='', copy=null, category='', method='') {
   const date = preset.includes('-') ? preset : filters.date || (month === currentMonth() ? dateKey() : month+'-01')
   const unit = initial ? currencyOf(initial) : currency
   const linked = row && payments.linked(row.id)
+  let reviewed
   dialog(row ? 'Editar gasto' : copy ? 'Repetir gasto' : 'Nuevo gasto', `
     ${shortcuts}
     ${row && payments.linked(row.id) ? '<p class="planHint">Este gasto corresponde a un pago programado.</p>' : ''}
@@ -623,6 +632,11 @@ function expenseForm(row, preset='', copy=null, category='', method='') {
       <button class="text" type="button" data-act="addLabel" data-value="method">${icon('plus',14)} Nuevo medio</button>
     </div>
     <label>Fecha<input type="date" name="date" required min="1900-01-01" max="2099-12-31" value="${row?.date || date}"></label>
+    ${row ? '' : `<div class="duplicate" hidden>
+      <p id="duplicateInfo"></p>
+      <label class="again"><input name="confirmDuplicate" type="checkbox" aria-describedby="duplicateInfo" required disabled>
+        Es otra compra, quiero guardarla igual</label>
+    </div>`}
     ${row ? `<div class="rowTools">
       <button class="text" type="button" data-act="copy" data-value="${row.id}">${icon('copy',16)} Repetir gasto</button>
       <button class="danger" type="button" data-act="remove" data-value="${row.id}">${icon('trash',16)} Eliminar gasto</button>
@@ -632,7 +646,21 @@ function expenseForm(row, preset='', copy=null, category='', method='') {
     const error = validate(item)
     if (error) throw new Error(error)
     if (row && payments.linked(row.id) && item.date > dateKey()) throw new Error('La fecha de pago no puede ser futura.')
-    await change(row ? 'PUT' : 'POST',row?.id,item)
+    const confirmed = form.confirmDuplicate && reviewed?.key===JSON.stringify(item)
+    const duplicate = await change(row ? 'PUT' : 'POST',row?.id,item,confirmed ? reviewed.id : undefined)
+    if (duplicate) {
+      reviewed = {id:duplicate.id,key:JSON.stringify(item)}
+      $('#warning').textContent = ''
+      $('#saved').textContent = ''
+      $('#duplicateInfo').textContent = 'Ya hay un gasto con el mismo concepto, fecha e importe. ' +
+        duplicate.category+' · '+duplicate.method
+      const box = modal.querySelector('[name=confirmDuplicate]')
+      modal.querySelector('.duplicate').hidden = false
+      box.checked = false
+      box.disabled = false
+      box.focus()
+      return true
+    }
     if (form.again) {
       expenseForm(null,item.date)
       modal.querySelector('[name="again"]').checked = true
@@ -640,6 +668,18 @@ function expenseForm(row, preset='', copy=null, category='', method='') {
       return true
     }
   })
+  if (!row) {
+    const form = modal.querySelector('form')
+    const resetReview = e=>{
+      if (!reviewed || ['again','confirmDuplicate'].includes(e.target.name)) return
+      reviewed = undefined
+      form.elements.confirmDuplicate.checked = false
+      form.elements.confirmDuplicate.disabled = true
+      form.querySelector('.duplicate').hidden = true
+    }
+    form.addEventListener('input',resetReview)
+    form.addEventListener('change',resetReview)
+  }
   const unitField = modal.querySelector('[name=currency]')
   unitField.onchange = ()=>{ $('#symbol').textContent = unitField.value==='USD'?'US$':'$' }
   if (copy) modal.querySelector('[name="amount"]').select()
@@ -730,6 +770,7 @@ const actions = {
     const fields = modal.querySelector('form').elements
     const replaceAmount = !fields.amount.value || fields.amount.value === fields.amount.dataset.suggested
     fields.title.value = item.title
+    fields.title.dispatchEvent(new Event('input',{bubbles:true}))
     fields.category.value = item.category
     fields.method.value = item.method
     if (replaceAmount) {

@@ -240,6 +240,10 @@ aside .heading {padding-top:21px;border-top:1px solid var(--line)}
 .recents button span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .again {display:flex;gap:8px;align-items:center;cursor:pointer;font-weight:400;margin:0}
 .again input {width:16px;height:16px;accent-color:var(--link);margin:0}
+.duplicate {padding:12px 14px;margin-bottom:16px;border-radius:10px;background:var(--hover);border-left:3px solid var(--accent)}
+.duplicate p {margin:0 0 10px;font-size:14px;line-height:1.45}
+.duplicate .again {font-weight:600}
+.duplicate input {flex:none}
 #saved:not(:empty) {display:block;margin-top:10px}
 .rowTools {font-size:14px}
 .formNote {margin:12px 0}
