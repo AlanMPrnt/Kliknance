@@ -5,6 +5,13 @@
 .payLink {border-top:1px solid var(--line);padding-top:13px}
 .payLink svg:last-child {margin-left:auto}
 .payLink:hover span,.priorMonth:hover {text-decoration:underline}
+.priorMonth {width:100%;padding:10px 0;cursor:pointer;text-align:left;flex-wrap:wrap;list-style:none}
+.priorMonth::-webkit-details-marker {display:none}
+.priorMonth span {flex:1 1 140px}
+.priorMonth b {margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
+.priorPayments[open] summary>svg:last-child {transform:rotate(90deg)}
+.priorList {max-height:40vh;overflow:auto}
+.priorList button {border-top:1px solid var(--line);color:var(--text)}
 .paymentHead {margin-bottom:22px}
 .payGrid {display:grid;grid-template-columns:minmax(0,1.8fr) minmax(300px,1fr);gap:5%}
 .payGrid .switch {width:max-content;margin-bottom:18px}
