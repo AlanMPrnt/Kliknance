@@ -33,6 +33,29 @@ export function amountError(cents) {
     ? '' : 'Ingresá un monto entre $ 0,01 y $ 999.999.999,99.'
 }
 
+export function amountFilter(mode, first = '', second = '') {
+  if (!mode) return null
+  function read(value, field) {
+    const cents = parseAmount(value)
+    const error = amountError(cents)
+    if (error) throw new Error(field + ' · ' + error)
+    return cents
+  }
+  const value = read(first, mode === 'range' ? 'Desde' : 'Monto')
+  if (mode === 'exact') return {mode, min:value, max:value}
+  if (mode === 'min') return {mode, min:value}
+  if (mode === 'max') return {mode, max:value}
+  if (mode !== 'range') throw new Error('Elegí cómo filtrar el monto.')
+  const max = read(second, 'Hasta')
+  if (value > max) throw new Error('El monto mínimo no puede superar al máximo.')
+  return {mode, min:value, max}
+}
+
+export function matchesAmount(cents, bounds) {
+  return !bounds || ((bounds.min == null || cents >= bounds.min)
+    && (bounds.max == null || cents <= bounds.max))
+}
+
 export function currencyOf(row) {
   return row.currency === undefined ? 'ARS' : row.currency
 }

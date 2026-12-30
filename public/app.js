@@ -1,5 +1,5 @@
 import { paymentTools } from './payments.js'
-import { catalog, catalogError, currencyOf, inCurrency, categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
+import { catalog, catalogError, currencyOf, inCurrency, categories, methods, parseAmount, amountFilter, matchesAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
 import { paint } from './landscape.js'
 import { icon } from './icons.js'
 import { example } from './demo.js'
@@ -10,7 +10,7 @@ const canvas = $('canvas')
 const demo = new URLSearchParams(location.search).has('demo')
 const allMonths = 'Enero Febrero Marzo Abril Mayo Junio Julio Agosto Septiembre Octubre Noviembre Diciembre'.split(' ')
 const currentMonth = () => dateKey().slice(0, 7)
-const emptyFilters = () => ({ q: '', category: '', method: '', date: '' })
+const emptyFilters = () => ({ q: '', category: '', method: '', date: '', amount: null })
 let currency = 'ARS'
 let rows = [], month = currentMonth(), filters = emptyFilters()
 let budgets = new Map(), cumulative = false
@@ -27,6 +27,7 @@ const page = () => ['calendario','categorias','comparar','pagos'].includes(locat
 const entries = (unit=currency) => inCurrency(rows,unit).filter(r => r.date.startsWith(month))
 const visible = r => (!filters.category || r.category === filters.category)
   && (!filters.method || r.method === filters.method) && (!filters.date || r.date === filters.date)
+  && matchesAmount(r.cents, filters.amount)
   && normalize(r.title).includes(normalize(filters.q.trim()))
 const matches = () => entries().filter(visible)
 const lastDay = () => daysIn(month)
@@ -369,7 +370,8 @@ function bindChart() {
 }
 
 function overview(data) {
-  const active = ['category','method','date'].some(k => filters[k])
+  const active = [filters.category, filters.method, filters.date && dayName(filters.date),
+    amountLabel(filters.amount)].filter(Boolean).map(esc).join(' · ')
   return `<div class="overview ${currency==='USD'?'dollars':''}">
     <div class="ledger">
       ${data.length && !hidden ? activity(data) : ''}
@@ -383,7 +385,7 @@ function overview(data) {
           </div>
         </div>
         ${search ? '<input id="search" type="search" placeholder="Buscar por concepto…" aria-label="Buscar por concepto" value="'+esc(filters.q)+'">' : ''}
-        ${active ? `<button class="chip" data-act="clear">${[filters.category,filters.method,filters.date && dayName(filters.date)].filter(Boolean).map(esc).join(' · ')} ${icon('close',15)}</button>` : ''}
+        ${active ? `<button class="chip" data-act="clear" aria-label="Limpiar filtros · ${active}">${active} ${icon('close',15)}</button>` : ''}
         <div id="results">${results()}</div>
       </section>
     </div>
@@ -645,6 +647,56 @@ function expenseForm(row, preset='', copy=null, category='', method='') {
   if (copy) modal.querySelector('[name="amount"]').select()
 }
 
+function amountLabel(bounds) {
+  if (!bounds) return ''
+  const {min, max} = bounds
+  if (min === max) return money(min)
+  if (!min) return 'Hasta ' + money(max)
+  if (!max) return 'Desde ' + money(min)
+  return money(min) + ' a ' + money(max)
+}
+
+function filterForm() {
+  const {min, max, mode:selected = ''} = filters.amount || {}
+  const formatted = cents => cents ? fmt.format(cents / 100) : ''
+  const amounts = `
+    <label>Monto en ARS<select name="mode">
+      <option value="">Cualquier monto</option>
+      <option value="exact">Monto exacto</option>
+      <option value="min">Desde</option>
+      <option value="max">Hasta</option>
+      <option value="range">Entre dos montos</option>
+    </select></label>
+    <div id="bounds" hidden>
+      <label><span id="firstLabel"></span><input name="first" inputmode="decimal" autocomplete="off" value="${formatted(min ?? max)}"></label>
+      <label>Hasta<input name="second" inputmode="decimal" autocomplete="off" value="${selected === 'range' ? formatted(max) : ''}"></label>
+    </div>`
+  dialog('Filtrar movimientos',`
+    <label>Categoría<select name="category"><option value="">Todas</option>${options(categories,filters.category)}</select></label>
+    <label>Medio de pago<select name="method"><option value="">Todos</option>${options(methods,filters.method)}</select></label>
+    <label>Día del mes<input type="date" name="date" min="${month}-01" max="${month}-${lastDay()}" value="${filters.date}"></label>
+    ${currency !== 'ARS' ? '' : hidden ? '<p>Mostrá los importes para filtrar por monto.</p>' : amounts}
+    <button class="text" type="button" data-act="resetFilters">Limpiar filtros</button>`, 'Aplicar', form=>{
+    const amount = amountFilter(form.mode, form.first, form.second)
+    filters = {q:filters.q, category:form.category, method:form.method, date:form.date, amount}
+    render()
+  })
+  const mode = modal.querySelector('[name="mode"]')
+  if (!mode) return
+  mode.value = selected
+  mode.onchange = () => {
+    const range = mode.value === 'range'
+    $('#warning').textContent = ''
+    $('#bounds').hidden = !mode.value
+    $('#bounds').classList.toggle('pair', range)
+    $('#firstLabel').textContent = range ? 'Desde' : mode.selectedOptions[0].textContent
+    mode.form.elements.first.disabled = !mode.value
+    mode.form.elements.second.disabled = !range
+    mode.form.elements.second.parentElement.hidden = !range
+  }
+  mode.onchange()
+}
+
 function drill(key,value) {
   filters = {...emptyFilters(),[key]:value}
   search = false
@@ -755,14 +807,7 @@ const actions = {
     $('#search')?.focus()
   },
   clear:()=>setMonth(month),
-  filters:()=>dialog('Filtrar movimientos',`
-    <label>Categoría<select name="category"><option value="">Todas</option>${options(categories,filters.category)}</select></label>
-    <label>Medio de pago<select name="method"><option value="">Todos</option>${options(methods,filters.method)}</select></label>
-    <label>Día del mes<input type="date" name="date" min="${month}-01" max="${month}-${lastDay()}" value="${filters.date}"></label>
-    <button class="text" type="button" data-act="resetFilters">Limpiar filtros</button>`, 'Aplicar', form=>{
-    Object.assign(filters,form)
-    render()
-  }),
+  filters:filterForm,
   resetFilters:()=>{ modal.close(); actions.clear() },
   export:()=>{
     const data = matches()
@@ -780,6 +825,10 @@ $('#theme').onclick = () => {
 }
 $('#privacy').onclick = () => {
   hidden = !hidden
+  if (hidden && filters.amount) {
+    filters.amount = null
+    notice('Se quitó el filtro de monto al ocultar los importes.')
+  }
   localStorage.hideAmounts = hidden ? 'yes' : 'no'
   render()
 }
