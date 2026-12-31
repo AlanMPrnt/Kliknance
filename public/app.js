@@ -1,5 +1,5 @@
 import { paymentTools } from './payments.js'
-import { catalog, catalogError, currencyOf, inCurrency, categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
+import { catalog, catalogError, methodNameError, currencyOf, inCurrency, categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
 import { paint } from './landscape.js'
 import { icon } from './icons.js'
 import { example } from './demo.js'
@@ -467,17 +467,30 @@ const editor = $('#catalogDialog')
 function labelForm(kind,previous) {
   const category = kind === 'category'
   const title = category ? (previous?'Editar categoría':'Nueva categoría') : (previous?'Editar medio de pago':'Nuevo medio de pago')
+  const hint = [
+    previous ? 'El nombre se actualiza también en tus gastos y planes.' : '',
+    category && !previous ? 'Vas a poder usarla en cualquier mes.' : '',
+    category ? '' : 'Usá un apodo de hasta 36 caracteres. Evitá ingresar números de tarjeta, CBU, CVU o claves.'
+  ].filter(Boolean).join(' ')
   editor.innerHTML = `<form>
     <div class="heading"><h2 id="catalogTitle">${title}</h2>
       <button type="button" class="plain" aria-label="Cerrar">${icon('close')}</button></div>
-    <label>Nombre<input name="label" required maxlength="36" autofocus autocomplete="off"
+    <label>Nombre<input name="label" required ${category?'maxlength="36"':''} autofocus autocomplete="off"
+      aria-describedby="catalogHint catalogError"
       placeholder="${category?'Ej. Mascotas':'Ej. Visa del banco'}" value="${esc(previous || '')}"></label>
-    <p class="formNote">${previous?'El nombre se actualiza también en tus gastos y planes.':
-      category?'Vas a poder usarla en cualquier mes.':'Usá un apodo. Evitá ingresar números de tarjeta o claves.'}</p>
-    <p class="danger" role="alert"></p>
+    <p class="formNote" id="catalogHint">${hint}</p>
+    <p class="danger" id="catalogError" role="alert"></p>
     <div class="formActions"><button type="button" class="secondary">Cancelar</button>
     <button class="primary">${previous?'Guardar cambios':'Agregar'}</button></div></form>`
+  const input = editor.querySelector('input')
+  const warning = editor.querySelector('[role=alert]')
+  function showError(message) {
+    input.setAttribute('aria-invalid',String(Boolean(message)))
+    if (warning.textContent !== message) warning.textContent = message
+  }
+  input.oninput = () => showError(category ? '' : methodNameError(input.value))
   for (const btn of editor.querySelectorAll('[type=button]')) btn.onclick = ()=>{ if (!busy) editor.close() }
+  editor.onclose = () => { if (!editor.open) editor.replaceChildren() }
   editor.oncancel = e=>{ if (busy) e.preventDefault() }
   editor.querySelector('form').onsubmit = async e=>{
     e.preventDefault()
@@ -508,11 +521,12 @@ function labelForm(kind,previous) {
       render()
       notice(previous?'Nombre actualizado':category?'Categoría agregada':'Medio de pago agregado')
     } catch (error) {
-      editor.querySelector('[role=alert]').textContent = error.message
+      showError(error.message)
+      input.focus()
     } finally { busy = false }
   }
   editor.showModal()
-  editor.querySelector('input').select()
+  input.select()
 }
 
 function calendar(data) {

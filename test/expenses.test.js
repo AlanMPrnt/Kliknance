@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { occurrence, monthlyPayments, validatePlan } from '../public/schedules.js'
 import { createApp } from '../server.js'
-import { inCurrency, compareMonths, comparisonCSV, budgetStatus, timeline, recentExpenses, parseAmount, validate, shiftMonth, sum, breakdown, csv } from '../public/model.js'
+import { catalog, catalogError, inCurrency, compareMonths, comparisonCSV, budgetStatus, timeline, recentExpenses, parseAmount, validate, shiftMonth, sum, breakdown, csv } from '../public/model.js'
 
 const item = {title:'Café', cents:123456, date:'2024-02-29', category:'Comida', method:'Débito'}
 
@@ -339,4 +339,62 @@ test('Catalog rejects duplicates, unknown fields, unsafe names and cross-origin 
     assert.equal((await app.request('POST',path,row)).status,400)
   assert.equal((await app.request('POST',path,{kind:'method',name:'Visa'},'https://example.org')).status,403)
   assert.deepEqual(await (await app.request('GET',path)).json(),initial)
+})
+
+test('Payment nicknames reject long numbers without echoing them back', () => {
+  const digits = '7'.repeat(12)
+  for (const name of [digits, 'Visa ' + '1111 '.repeat(4).trim(), 'Cuenta ' + '8'.repeat(22),
+    'Banco ' + '2222-'.repeat(3) + '2222', 'Otro ' + '３３３３\u202f'.repeat(3) + '３３３３',
+    'Tarjeta ' + '4444.'.repeat(2) + '4444', 'Cuenta ' + '55/'.repeat(6) + '5',
+    'Un apodo de tarjeta largo ' + digits]) {
+    const error = catalogError(catalog,'method',undefined,name)
+    assert.match(error, /últimos 4/)
+    assert.ok(!error.includes(name))
+  }
+  for (const name of ['Visa 1234', 'Banco 2026 •••• 1234', 'Cuenta ' + '6'.repeat(11)])
+    assert.equal(catalogError(catalog,'method',undefined,name), '')
+  assert.equal(catalogError(catalog,'category',undefined,'Proyecto ' + digits), '')
+})
+
+test('A rejected payment method never reaches the catalog, expenses, plans or CSV', async t => {
+  const app = await start(':memory:')
+  t.after(app.close)
+  const read = async path => (await app.request('GET',path)).json()
+  const before = await read('/api/catalog')
+  const state = await (await app.request('POST','/api/plans',plan)).json()
+  const paid = await (await app.request('POST','/api/plans/'+state.plans[0].id+'/pay',
+    {...payment,method:plan.method})).json()
+  const name = 'Cuenta ' + '9'.repeat(22)
+  for (const previous of [undefined,plan.method]) {
+    const response = await app.request('POST','/api/catalog',{kind:'method',previous,name})
+    assert.equal(response.status,400)
+    const message = await response.json()
+    assert.match(message,/últimos 4/)
+    assert.ok(!message.includes(name))
+  }
+  assert.deepEqual(await read('/api/catalog'),before)
+  assert.deepEqual(await read('/api/plans'),paid)
+  assert.ok(!csv(await read('/api/expenses')).includes(name))
+})
+
+test('A legacy payment method remains usable and can be renamed to a safe nickname', async t => {
+  const dir = mkdtempSync(join(tmpdir(),'kliknance-legacy-method-'))
+  const file = join(dir,'test.sqlite')
+  let app = await start(file)
+  t.after(async()=>{ await app.close(); rmSync(dir,{recursive:true}) })
+  await app.request('POST','/api/expenses',item)
+  await app.close()
+  const db = new DatabaseSync(file)
+  const legacy = 'Cuenta ' + '8'.repeat(16)
+  db.prepare("UPDATE catalog SET name=? WHERE kind='method' AND name=?").run(legacy,item.method)
+  db.prepare('UPDATE expenses SET method=?').run(legacy)
+  db.close()
+  app = await start(file)
+  const [expense] = await (await app.request('GET','/api/expenses')).json()
+  assert.equal(expense.method,legacy)
+  assert.equal((await app.request('PUT','/api/expenses/'+expense.id,{...expense,cents:500})).status,200)
+  const rename = {kind:'method',previous:legacy,name:'Cuenta 8888'}
+  assert.equal((await app.request('POST','/api/catalog',rename)).status,200)
+  const [updated] = await (await app.request('GET','/api/expenses')).json()
+  assert.deepEqual(updated,{...expense,method:rename.name,cents:500})
 })
