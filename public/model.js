@@ -6,10 +6,22 @@ export const methods = ['Débito', 'Crédito', 'Efectivo', 'Transferencia', 'Bil
 
 export const catalog = { category:categories, method:methods }
 
+// Check the proposed nickname only. Existing methods must still work on older expenses.
+export function methodNameError(name) {
+  const compact = name.replace(/[\s\p{P}]/gu,'')
+  return /\p{Nd}{12}/u.test(compact)
+    ? 'Evitá guardar números completos. Usá un apodo con los últimos 4 dígitos, por ejemplo «Visa 1234».'
+    : ''
+}
+
 export function catalogError(lists,kind,previous,name) {
   if (!['category','method'].includes(kind)) return 'Lista desconocida.'
   const list = lists[kind]
   if (previous !== undefined && !list.includes(previous)) return 'La lista cambió. Actualizá la página.'
+  if (kind === 'method' && typeof name === 'string') {
+    const error = methodNameError(name)
+    if (error) return error
+  }
   if (typeof name !== 'string' || !name || name.length>36 || name!==name.trim() ||
     /[\p{Cc}\p{Cf}]/u.test(name) || !/^[\p{L}\p{N}]/u.test(name))
     return 'Usá entre 1 y 36 caracteres y empezá con una letra o un número.'

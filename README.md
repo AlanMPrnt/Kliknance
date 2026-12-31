@@ -22,7 +22,7 @@ Try the [interactive example](http://127.0.0.1:4317/?demo) while the server is r
 - Select a row to edit or delete it. Use the arrows or the month name to change periods.
 - The summary always shows the full month. The daily average divides the total by elapsed calendar days for the current month and by the month length otherwise.
 - Choose **Moneda** when recording an expense. The summary shows separate ARS and USD totals. Select the smaller total to switch the calendar, movements, category breakdown, comparisons and CSV exports. Existing expenses remain in ARS. There is no exchange rate or conversion.
-- **Categorías** lets you add and rename categories and payment methods. A rename also updates past expenses and scheduled plans. Use nicknames for payment methods, without card numbers or credentials. You can add either option directly in **Nuevo gasto**.
+- **Categorías** lets you add and rename categories and payment methods. A rename also updates past expenses and scheduled plans. Use nicknames such as **Visa 1234** for payment methods. New or renamed methods reject runs of 12 or more digits, ignoring spaces and punctuation. This check only covers the nickname. Existing names remain unchanged and may appear in CSV files until you rename them. You can add either option directly in **Nuevo gasto**.
 - Choose a day or category to narrow the list. Search ignores accents and capitalization. CSV exports include the visible results with full amounts, even when display privacy is enabled.
 - The sun and moon switch themes. The eye masks amounts on the overview. Display preferences stay in browser storage.
 
