@@ -370,6 +370,12 @@ aside .heading {padding-top:21px;border-top:1px solid var(--line)}
 .moneyFields select,.moneyFields .amount {height:56px}
 .moneyFields select {font-weight:650}
 #symbol {font-size:20px;color:var(--soft)}
+.expenseDate {display:flex;flex-wrap:wrap;align-items:center;margin-bottom:16px}
+.expenseDate label {margin:0 auto 0 0}
+.dateShortcuts {display:flex;gap:6px}
+.dateShortcuts button {min-height:32px;padding:0 8px;font-size:13px}
+.expenseDate .formNote {margin:6px 0 0}
+.expenseDate .formNote:empty {display:none}
 .quickAdd {margin:-10px 0 14px}
 .quickAdd button,.catalogGrid .text,.manageMethods {font-size:13px;gap:4px;min-height:32px}
 .quickAdd button {justify-content:flex-start}
