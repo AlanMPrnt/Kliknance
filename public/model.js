@@ -67,6 +67,15 @@ export function dateKey(d = new Date()) {
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-')
 }
 
+export function yesterdayKey(now = new Date()) {
+  return dateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12))
+}
+
+export function expenseDate({month, followToday, preset, filtered}, today = dateKey()) {
+  const suggested = followToday || month === today.slice(0,7) ? today : month + '-01'
+  return preset || filtered || suggested
+}
+
 export function shiftMonth(month, delta) {
   const d = new Date(month + '-01T12:00:00')
   d.setMonth(d.getMonth() + delta)

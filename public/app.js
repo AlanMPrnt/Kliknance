@@ -1,5 +1,5 @@
 import { paymentTools } from './payments.js'
-import { catalog, catalogError, currencyOf, inCurrency, categories, methods, parseAmount, validate, sum, breakdown, dateKey, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
+import { catalog, catalogError, currencyOf, inCurrency, categories, methods, parseAmount, validate, sum, breakdown, dateKey, yesterdayKey, expenseDate, shiftMonth, csv, amountError, budgetStatus, timeline, recentExpenses, daysIn, compareMonths, comparisonCSV } from './model.js'
 import { paint } from './landscape.js'
 import { icon } from './icons.js'
 import { example } from './demo.js'
@@ -13,6 +13,8 @@ const currentMonth = () => dateKey().slice(0, 7)
 const emptyFilters = () => ({ q: '', category: '', method: '', date: '' })
 let currency = 'ARS'
 let rows = [], month = currentMonth(), filters = emptyFilters()
+// Remember whether the user was on the current month, even if the tab sleeps overnight.
+let followToday = true
 let budgets = new Map(), cumulative = false
 let reference, fullMonths = false
 let dark = localStorage.theme === 'dark'
@@ -30,7 +32,7 @@ const visible = r => (!filters.category || r.category === filters.category)
   && normalize(r.title).includes(normalize(filters.q.trim()))
 const matches = () => entries().filter(visible)
 const lastDay = () => daysIn(month)
-const monthName = (key = month) => allMonths[Number(key.slice(5))-1] + ' ' + key.slice(0,4)
+const monthName = (key = month, separator = ' ') => allMonths[Number(key.slice(5))-1] + separator + key.slice(0,4)
 const plural = n => n === 1 ? '1 gasto' : n + ' gastos'
 const buttons = (act, label, symbol) =>
   `<button class="plain" data-act="${act}" title="${label}" aria-label="${label}">${icon(symbol)}</button>`
@@ -38,9 +40,7 @@ const tile = i => `<span class="tile c${i%9}">${icon(i>8?8:i,21)}</span>`
 const options = (items, selected) => items.map(s => `<option ${s === selected ? 'selected' : ''}>${esc(s)}</option>`).join('')
 function dayName(date) {
   const d = new Date(date + 'T12:00:00')
-  const yesterday = new Date()
-  yesterday.setDate(yesterday.getDate()-1)
-  const label = date === dateKey() ? 'Hoy' : date === dateKey(yesterday) ? 'Ayer' :
+  const label = date === dateKey() ? 'Hoy' : date === yesterdayKey() ? 'Ayer' :
     d.toLocaleDateString('es-AR', {weekday:'long'})
   return label[0].toUpperCase() + label.slice(1) + ', ' + d.getDate() + ' de ' + allMonths[d.getMonth()].toLowerCase()
 }
@@ -63,6 +63,10 @@ function setMonth(value) {
     fullMonths = false
   }
   month = value
+  followToday = value === currentMonth()
+  clearFilters()
+}
+function clearFilters() {
   filters = emptyFilters()
   search = false
   render()
@@ -600,8 +604,10 @@ function expenseForm(row, preset='', copy=null, category='', method='') {
       <div>${recent.map(item=>`<button type="button" data-act="repeat" data-value="${item.id}"
         class="c${categories.indexOf(item.category)%9}" title="${esc(item.title)}">${icon(Math.min(8,categories.indexOf(item.category)),15)}<span>${esc(item.title)}</span></button>`).join('')}</div>
     </div>` : ''
-  const date = preset.includes('-') ? preset : filters.date || (month === currentMonth() ? dateKey() : month+'-01')
   const unit = initial ? currencyOf(initial) : currency
+  const date = row?.date || expenseDate({
+    month, followToday:followToday && unit === 'ARS', preset, filtered:filters.date
+  })
   const linked = row && payments.linked(row.id)
   dialog(row ? 'Editar gasto' : copy ? 'Repetir gasto' : 'Nuevo gasto', `
     ${shortcuts}
@@ -622,7 +628,15 @@ function expenseForm(row, preset='', copy=null, category='', method='') {
       <button class="text" type="button" data-act="addLabel" data-value="category">${icon('plus',14)} Nueva categoría</button>
       <button class="text" type="button" data-act="addLabel" data-value="method">${icon('plus',14)} Nuevo medio</button>
     </div>
-    <label>Fecha<input type="date" name="date" required min="1900-01-01" max="2099-12-31" value="${row?.date || date}"></label>
+    <div class="expenseDate">
+      <label for="expenseDay">Fecha</label>
+      ${row ? '' : `<div class="dateShortcuts" role="group" aria-label="Elegir fecha">
+        <button type="button" class="text" id="today">Hoy</button>
+        <button type="button" class="text" id="yesterday">Ayer</button>
+      </div>`}
+      <input type="date" id="expenseDay" name="date" required min="1900-01-01" max="2099-12-31" value="${date}" aria-describedby="dateNote">
+      <span class="formNote" id="dateNote" role="status"></span>
+    </div>
     ${row ? `<div class="rowTools">
       <button class="text" type="button" data-act="copy" data-value="${row.id}">${icon('copy',16)} Repetir gasto</button>
       <button class="danger" type="button" data-act="remove" data-value="${row.id}">${icon('trash',16)} Eliminar gasto</button>
@@ -641,7 +655,30 @@ function expenseForm(row, preset='', copy=null, category='', method='') {
     }
   })
   const unitField = modal.querySelector('[name=currency]')
-  unitField.onchange = ()=>{ $('#symbol').textContent = unitField.value==='USD'?'US$':'$' }
+  const day = $('#expenseDay')
+  function updateDateNote() {
+    const key = day.value.slice(0,7)
+    $('#dateNote').textContent = !row && unitField.value === 'ARS' && day.validity.valid && key !== month
+      ? 'Se va a registrar en ' + monthName(key, ' de ').toLowerCase() + '.' : ''
+  }
+  function updateUnit() {
+    $('#symbol').textContent = unitField.value==='USD'?'US$':'$'
+    if (!row) $('.dateShortcuts').hidden = unitField.value !== 'ARS'
+    updateDateNote()
+  }
+  if (!row) {
+    const pick = value => {
+      day.value = value
+      day.dispatchEvent(new Event('input', {bubbles:true}))
+      day.dispatchEvent(new Event('change', {bubbles:true}))
+      day.focus()
+    }
+    $('#today').onclick = () => pick(dateKey())
+    $('#yesterday').onclick = () => pick(yesterdayKey())
+    day.oninput = updateDateNote
+  }
+  unitField.onchange = updateUnit
+  updateUnit()
   if (copy) modal.querySelector('[name="amount"]').select()
 }
 
@@ -684,7 +721,7 @@ const actions = {
   switchCurrency:()=>{
     currency = currency==='ARS'?'USD':'ARS'
     if (page()==='pagos') history.pushState(null,'','#resumen')
-    setMonth(month)
+    clearFilters()
   },
   addLabel:kind=>labelForm(kind),
   editLabel:value=>labelForm(value.split(':')[0],value.slice(value.indexOf(':')+1)),
@@ -754,7 +791,7 @@ const actions = {
     render()
     $('#search')?.focus()
   },
-  clear:()=>setMonth(month),
+  clear:clearFilters,
   filters:()=>dialog('Filtrar movimientos',`
     <label>Categoría<select name="category"><option value="">Todas</option>${options(categories,filters.category)}</select></label>
     <label>Medio de pago<select name="method"><option value="">Todos</option>${options(methods,filters.method)}</select></label>
