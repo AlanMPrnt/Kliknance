@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { occurrence, monthlyPayments, validatePlan } from '../public/schedules.js'
+import { occurrence, monthlyPayments, installmentProgress, validatePlan } from '../public/schedules.js'
 import { createApp } from '../server.js'
 import { inCurrency, compareMonths, comparisonCSV, budgetStatus, timeline, recentExpenses, parseAmount, validate, shiftMonth, sum, breakdown, csv } from '../public/model.js'
 
@@ -203,6 +203,56 @@ test('Each possible installment count conserves the full purchase price in cents
     assert.ok(validatePlan({...plan,...change}))
 })
 
+test('Installment balances include future and overdue months, keeping separate plans independent',()=>{
+  const first = {...plan,id:1}
+  const second = {...plan,id:2,date:'2023-12-30',cents:10001}
+  const subscription = {...plan,id:3,kind:'subscription',count:0}
+  const state = {
+    plans:[first,second,subscription],
+    links:[{planId:1,month:'2024-03',expenseId:11},{planId:2,month:'2024-01',expenseId:12}],
+    expenses:[{id:11,date:'2024-02-14',cents:3333},{id:12,date:'2024-02-14',cents:3334}]
+  }
+  const progress = installmentProgress(state)
+  assert.equal(progress.size,2)
+  const a = progress.get(1)
+  assert.deepEqual(a.items.map(i=>i.due), ['2024-01-31','2024-02-29','2024-03-31'])
+  assert.deepEqual(a.pending.map(i=>i.n),[1,2])
+  assert.equal(a.paidItems[0].expense.date,'2024-02-14')
+  assert.equal(a.paid,3333)
+  assert.equal(a.outstanding,6667)
+  const b = progress.get(2)
+  assert.deepEqual(b.pending.map(i=>i.n),[1,3])
+  assert.equal(b.paid,3334)
+  assert.equal(b.outstanding,6667)
+  assert.equal(monthlyPayments(state,'2024-01').outstanding,3334+subscription.cents)
+})
+
+test('Completed purchases have no balance and reopen if a linked expense disappears',()=>{
+  const state = {
+    plans:[{...plan,id:1}],
+    links:['2024-01','2024-02','2024-03'].map((month,i)=>({planId:1,month,expenseId:i+1})),
+    expenses:[{id:1,cents:3334},{id:2,cents:3333},{id:3,cents:3333}]
+  }
+  const complete = installmentProgress(state).get(1)
+  assert.equal(complete.outstanding,0)
+  assert.equal(complete.paid,plan.cents)
+  assert.equal(complete.pending.length,0)
+  state.expenses.shift()
+  const reopened = installmentProgress(state).get(1)
+  assert.equal(reopened.outstanding,3334)
+  assert.equal(reopened.paid,6666)
+  assert.equal(reopened.pending[0].n,1)
+})
+
+test('The full 120-month schedule reaches the last supported month with exact cents',()=>{
+  const purchase = {...plan,id:1,date:'2090-01-31',count:120,cents:99999999999}
+  const progress = installmentProgress({plans:[purchase],links:[],expenses:[]}).get(1)
+  assert.equal(progress.pending.length,120)
+  assert.equal(progress.items.at(-1).due,'2099-12-31')
+  assert.equal(progress.outstanding,purchase.cents)
+  assert.equal(progress.paid,0)
+})
+
 test('A due item becomes one expense on its payment date and deleting it reopens that item',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'kliknance-dues-'))
   const file=join(dir,'test.sqlite')
@@ -221,6 +271,10 @@ test('A due item becomes one expense on its payment date and deleting it reopens
   const saved=await (await app.request('GET','/api/plans')).json()
   assert.equal(saved.expenses.length,1)
   assert.equal(saved.expenses[0].date,'2024-02-01')
+  const progress = installmentProgress(saved).get(saved.plans[0].id)
+  assert.equal(progress.outstanding,plan.cents-payment.cents)
+  assert.equal(progress.paidItems[0].due,'2024-01-31')
+  assert.equal(progress.paidItems[0].expense.date,'2024-02-01')
   assert.equal(monthlyPayments(saved,'2024-01').outstanding,0)
   assert.equal(monthlyPayments(saved,'2024-02').outstanding,3333)
   assert.equal((await app.request('PUT',path,{...plan,count:6})).status,409)
@@ -230,6 +284,7 @@ test('A due item becomes one expense on its payment date and deleting it reopens
   const reopened=await (await app.request('GET','/api/plans')).json()
   assert.equal(monthlyPayments(reopened,'2024-01').outstanding,3334)
   assert.deepEqual(reopened.links,[])
+  assert.equal(installmentProgress(reopened).get(saved.plans[0].id).outstanding,plan.cents)
 })
 
 test('Changing a subscription or deleting a plan preserves posted expenses',async t=>{

@@ -1,5 +1,5 @@
 import { dateKey, shiftMonth, daysIn, categories, methods, parseAmount, validate, sum } from './model.js'
-import { monthlyPayments, occurrence, kinds, validatePlan } from './schedules.js'
+import { monthlyPayments, installmentProgress, occurrence, kinds, validatePlan } from './schedules.js'
 import { icon } from './icons.js'
 
 const shortDate = s => s.split('-').reverse().join('/')
@@ -211,8 +211,32 @@ export function paymentTools(ctx) {
     </div>`
   }
 
-  function planRow(plan) {
-    const next = firstUnpaid(plan)
+  function installmentDetail(plan, progress) {
+    const {items, paidItems, paid, outstanding} = progress
+    const today = dateKey()
+    const count = paidItems.length+' de '+items.length+' cuotas pagadas'
+    const balance = 'Saldo pendiente '+compact(outstanding)
+    return `<details class="installments">
+      <summary aria-label="${esc(plan.title)} · ${count} · ${balance}">
+        ${icon('next',15)}<span>${count}</span><b>${balance}</b>
+      </summary>
+      <p class="planHint">Pagaste ${compact(paid)} de ${compact(plan.cents)}.</p>
+      <ol aria-label="Cuotas de ${esc(plan.title)}" tabindex="0">
+        ${items.map(({n,due,cents,expense})=>{
+          const status = expense ? 'Pagada el '+shortDate(expense.date) :
+            due < today ? 'Vencida' : due === today ? 'Vence hoy' : 'Pendiente'
+          return `<li>
+            <span>Cuota ${n} · ${shortDate(due)}</span>
+            <span class="${expense?'settled':due<=today?'urgent':''}">${status}</span>
+            <b>${compact(cents)}</b>
+          </li>`
+        }).join('')}
+      </ol>
+    </details>`
+  }
+
+  function planRow(plan,progress) {
+    const next = progress ? progress.pending[0] : firstUnpaid(plan)
     const past = next && next.due < dateKey()
     return `<div class="paymentRow">
       <button class="dueInfo" data-act="plan" data-value="${plan.id}">
@@ -221,7 +245,13 @@ export function paymentTools(ctx) {
       </button>
       <b>${compact(plan.cents)}${plan.count?'<small> total</small>':''}</b>
       ${next ? `<button class="record ${past?'urgent':''}" data-act="dueMonth" data-value="${next.due.slice(0,7)}" title="Ir al primer vencimiento pendiente">${shortDate(next.due)} ${icon('next',14)}</button>` : '<span class="settled">Completo</span>'}
-    </div>`
+    </div>${progress ? installmentDetail(plan,progress) : ''}`
+  }
+
+  function planList() {
+    const progress = installmentProgress({plans,links,expenses:ctx.rows})
+    return '<p class="planHint">Elegí un plan para editarlo o su fecha para ver el primer pago pendiente.</p>' +
+      plans.map(plan=>planRow(plan,progress.get(plan.id))).join('')
   }
 
   function forecast() {
@@ -257,7 +287,7 @@ export function paymentTools(ctx) {
           <button data-act="dues" aria-pressed="${!managing}">Vencimientos</button>
           <button data-act="manage" aria-pressed="${managing}">Mis planes · ${plans.length}</button>
         </div>
-        ${managing ? '<p class="planHint">Elegí un plan para editarlo o su fecha para ver el primer pago pendiente.</p>'+plans.map(planRow).join('') :
+        ${managing ? planList() :
           prompt+`<h3 class="dueHead">Pendientes · ${pending.length}<b>${compact(outstanding)}</b></h3>
           ${pending.map(paymentRow).join('') || '<p class="planHint">No quedan vencimientos pendientes este mes.</p>'}
           ${paidItems.length ? '<h3 class="dueHead">Pagados · '+paidItems.length+'<b>'+compact(paid)+'</b></h3>'+paidItems.map(paymentRow).join('') : ''}`}

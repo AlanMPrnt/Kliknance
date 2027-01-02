@@ -41,6 +41,28 @@ export function monthlyPayments(state, month) {
   const items = state.plans.map(plan=>occurrence(plan,month)).filter(Boolean)
     .map(item=>({...item, expense:byId.get(paid.get(item.plan.id))}))
     .sort((a,b)=>a.due.localeCompare(b.due) || a.plan.id-b.plan.id)
+  return paymentSummary(items)
+}
+
+// A payment belongs to its due month even when it was recorded on another date.
+export function installmentProgress({plans, links, expenses}) {
+  const byId = new Map(expenses.map(row=>[row.id,row]))
+  const byPlan = Map.groupBy(links, link=>link.planId)
+  const result = new Map()
+  for (const plan of plans) {
+    if (plan.kind !== 'installments') continue
+    const paid = new Map((byPlan.get(plan.id) || []).map(link=>[link.month, byId.get(link.expenseId)]))
+    const start = plan.date.slice(0,7)
+    const items = Array.from({length:plan.count}, (_,i)=>{
+      const key = shiftMonth(start,i)
+      return {...occurrence(plan,key), expense:paid.get(key)}
+    })
+    result.set(plan.id,paymentSummary(items))
+  }
+  return result
+}
+
+function paymentSummary(items) {
   const pending = items.filter(p=>!p.expense)
   const paidItems = items.filter(p=>p.expense)
   return { items, pending, paidItems, outstanding:sum(pending), paid:sum(paidItems.map(p=>p.expense)) }
