@@ -43,7 +43,7 @@ Open **Pagos** or [try the payment demo](http://127.0.0.1:4317/?demo#pagos). Whe
 - The first due date sets the day of the month. If that day is missing, the payment falls on the last day of the month and returns to its original day when possible.
 - **Vencimientos** separates pending and paid items by due month. The six-month forecast only includes unpaid items. Select a month to view it, or open a marked day in **Calendario**.
 - Choose **Registrar** to record a payment manually. Spending and budgets count it on the actual payment date. Scheduling alone never changes spending. Kliknance never moves money.
-- **Mis planes** lets you edit or remove a schedule. After a payment, its schedule and any installment total are locked. Deleting the linked expense reopens its due date. Removing the plan clears pending items and keeps all recorded expenses.
+- **Mis planes** lets you edit or remove a schedule. Expand an installment purchase to see the remaining balance across all months, each due date and the actual payment dates. After a payment, its schedule and any installment total are locked. Deleting the linked expense reopens its due date. Removing the plan clears pending items and keeps all recorded expenses.
 
 ## Compare spending
 
